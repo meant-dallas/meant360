@@ -29,12 +29,16 @@ export const finReportsService = {
     return {
       startDate,
       endDate,
+      // Gross — refunds are their own figure (totalRefunds), not netted in
+      // here; netIncome already accounts for them (see summarizeByCategory).
       totalIncome: summary.totalIncome,
       totalExpenses: summary.totalExpenses,
+      totalRefunds: summary.totalRefunds,
       totalFees: summary.totalFees,
       netIncome: summary.netIncome,
       incomeByCategory: summary.incomeByCategory,
       expenseByCategory: summary.expenseByCategory,
+      refundsByCategory: summary.refundsByCategory,
       eventSummary: summary.eventBreakdown ?? [],
       pendingReceivables: summary.pendingReceivables ?? 0,
       pendingPayables: summary.pendingPayables ?? 0,
@@ -93,10 +97,12 @@ export const finReportsService = {
     return {
       totalIncome: summary.totalIncome,
       totalExpenses,
+      totalRefunds: summary.totalRefunds,
       totalFees: summary.totalFees,
-      netBalance: summary.totalIncome - totalExpenses,
+      netBalance: summary.totalIncome - totalExpenses - summary.totalRefunds,
       incomeByCategory: summary.incomeByCategory,
       expenseByCategory: summary.expenseByCategory,
+      refundsByCategory: summary.refundsByCategory,
       uncategorized: summary.uncategorizedCount,
       arOutstanding,
       apOutstanding,

@@ -822,7 +822,9 @@ export async function getStats(eventId: string) {
   // sponsorships, and manual entries — plus whatever legacy Income/Sponsor
   // rows predate the ledger cutover. This is what used to be missing
   // entirely: this stat previously only reflected registration fees.
-  const totalIncome = await getCombinedEventIncomeTotal(eventId, event.name);
+  // totalIncome is gross (refunds are their own figure, not netted in here)
+  // — see getCombinedEventIncomeTotal.
+  const { income: totalIncome, refunds: totalRefunds } = await getCombinedEventIncomeTotal(eventId, event.name);
 
   return {
     event,
@@ -839,7 +841,8 @@ export async function getStats(eventId: string) {
     participants: eventParticipants,
     totalIncome,
     totalExpenses,
-    netBalance: totalIncome - totalExpenses,
+    totalRefunds,
+    netBalance: totalIncome - totalExpenses - totalRefunds,
     ledgerEntries,
   };
 }

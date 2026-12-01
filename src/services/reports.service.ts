@@ -55,7 +55,10 @@ async function getCombinedExpenseRows(filter: {
 }): Promise<{ date: string; amount: number; eventName: string }[]> {
   const [legacyRows, finRows, eventRows, migratedIds] = await Promise.all([
     prisma.expense.findMany(),
-    prisma.finRawTransaction.findMany({ where: { type: 'expense', excluded: false }, include: { category: true } }),
+    // status: 'Completed' matches the scope getEventFinancialSummary/
+    // summarizeByCategory applies to the income side (withDefaultScope) —
+    // without it, a Pending expense would count here but not there.
+    prisma.finRawTransaction.findMany({ where: { type: 'expense', status: 'Completed', excluded: false }, include: { category: true } }),
     prisma.event.findMany({ select: { id: true, name: true } }),
     getMigratedLegacyIds('expense'),
   ]);
@@ -70,14 +73,18 @@ async function getCombinedExpenseRows(filter: {
 
   // Reimbursement payouts double-book the expense already recorded when the
   // member's underlying purchase happened — see fin-summary.service.ts.
-  let fin = finRows.filter((r) => !isExcludedFromTotalsCategory(r.category?.type));
+  // A refund-categorized row is raw type 'expense' too (see
+  // buildFinTransactionWhere's comment) but is money paid back out, not a
+  // real expense — summarizeByCategory already nets it against Income via
+  // its own refund bucket, so counting it here as well would double it.
+  let fin = finRows.filter((r) => !isExcludedFromTotalsCategory(r.category?.type) && r.category?.type !== 'refund');
   if (filter.eventId) fin = fin.filter((r) => r.eventId === filter.eventId);
   const finRowsNormalized = fin.map((r) => ({
     date: r.transactionDate.toISOString().split('T')[0],
-    // Math.abs: some rows (e.g. Zelle imports, which infer type from sign)
-    // store an expense's grossAmount negative — fin-summary.service.ts
-    // already normalizes this the same way; this bridge needs to match.
-    amount: Math.abs(Number(r.grossAmount)),
+    // Math.abs + netAmount: matches fin-summary.service.ts's net-of-fee
+    // basis (some rows, e.g. Zelle imports, store an expense's amount
+    // negative — this bridge needs to match that normalization too).
+    amount: Math.abs(Number(r.netAmount)),
     eventName: (r.eventId && eventNameById.get(r.eventId)) || '',
   }));
   const finFiltered = finRowsNormalized.filter((r) => {
@@ -115,9 +122,9 @@ export async function getCombinedExpenseTotal(filter: Parameters<typeof getCombi
  * running scripts/migrate-legacy-finance-to-fin-model.ts, not by blending
  * participant rows in here.
  */
-export async function getCombinedEventIncomeTotal(eventId: string, eventName: string): Promise<number> {
-  const [ledgerIncome, legacyIncomeRows, legacySponsorRows, migratedIncomeIds, migratedSponsorIds] = await Promise.all([
-    getEventFinancialSummary(eventId).then((s) => s.totalIncome),
+export async function getCombinedEventIncomeTotal(eventId: string, eventName: string): Promise<{ income: number; refunds: number }> {
+  const [ledgerSummary, legacyIncomeRows, legacySponsorRows, migratedIncomeIds, migratedSponsorIds] = await Promise.all([
+    getEventFinancialSummary(eventId),
     prisma.income.findMany({
       where: { OR: [{ eventId }, { eventId: null, eventName }] },
     }),
@@ -140,5 +147,8 @@ export async function getCombinedEventIncomeTotal(eventId: string, eventName: st
     .filter((r) => !migratedSponsorIds.has(r.id))
     .reduce((s, r) => s + r.amount, 0);
 
-  return ledgerIncome + legacyManualIncome + legacySponsorIncome;
+  return {
+    income: ledgerSummary.totalIncome + legacyManualIncome + legacySponsorIncome,
+    refunds: ledgerSummary.totalRefunds,
+  };
 }

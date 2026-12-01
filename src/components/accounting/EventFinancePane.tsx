@@ -19,6 +19,7 @@ interface EventStats {
   event: { id: string; name: string; date: string; status: string; category?: string };
   totalIncome: number;
   totalExpenses: number;
+  totalRefunds: number;
   netBalance: number;
   totalRegistrations: number;
   totalCheckins: number;
@@ -27,6 +28,7 @@ interface EventStats {
 interface CategoryReport {
   incomeByCategory: Record<string, number>;
   expenseByCategory: Record<string, number>;
+  refundsByCategory: Record<string, number>;
 }
 
 interface SponsorRow {
@@ -96,12 +98,12 @@ export default function EventFinancePane({ event }: { event: EventOption }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
-          title="Income"
+          title="Gross Income"
           value={formatCurrency(stats?.totalIncome ?? 0)}
           icon={<HiOutlineArrowTrendingUp className="w-5 h-5" />}
-          tooltip="Net of refunds — can go negative for an event with heavy cancellations"
+          tooltip="Before refunds — refunds are shown separately, not netted in here"
           trend={(stats?.totalIncome ?? 0) >= 0 ? 'up' : 'down'}
         />
         <StatCard
@@ -111,9 +113,17 @@ export default function EventFinancePane({ event }: { event: EventOption }) {
           trend={(stats?.totalExpenses ?? 0) > 0 ? 'down' : 'neutral'}
         />
         <StatCard
-          title="Net"
+          title="Refunds"
+          value={formatCurrency(stats?.totalRefunds ?? 0)}
+          icon={<HiOutlineArrowTrendingDown className="w-5 h-5" />}
+          tooltip="Money paid back out — not an expense, but subtracted from Net Income"
+          trend={(stats?.totalRefunds ?? 0) > 0 ? 'down' : 'neutral'}
+        />
+        <StatCard
+          title="Net Income"
           value={formatCurrency(net)}
           icon={<HiOutlineBanknotes className="w-5 h-5" />}
+          tooltip="Gross Income minus Expenses and Refunds"
           trend={net >= 0 ? 'up' : 'down'}
         />
       </div>
@@ -122,6 +132,7 @@ export default function EventFinancePane({ event }: { event: EventOption }) {
         <FinanceCategoryBreakdown
           incomeByCategory={categories.incomeByCategory}
           expenseByCategory={categories.expenseByCategory}
+          refundsByCategory={categories.refundsByCategory}
         />
       )}
 

@@ -20,6 +20,9 @@ interface DataTableProps<T> {
   loading?: boolean;
   emptyMessage?: string;
   onRowClick?: (item: T) => void;
+  // Opt-in — omitting it keeps every existing consumer's unpaginated
+  // behavior unchanged. When set, rows are paginated after filtering/sorting.
+  pageSize?: number;
 }
 
 type SortDir = 'asc' | 'desc' | null;
@@ -44,16 +47,19 @@ export default function DataTable<T extends Record<string, any>>({
   loading,
   emptyMessage = 'No records found',
   onRowClick,
+  pageSize,
 }: DataTableProps<T>) {
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>(null);
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [showFilters, setShowFilters] = useState(false);
+  const [page, setPage] = useState(1);
 
   const hasFilterable = columns.some((c) => c.filterable);
 
   const handleSort = (col: Column<T>) => {
     if (!col.sortable) return;
+    setPage(1);
     if (sortKey === col.key) {
       if (sortDir === 'asc') setSortDir('desc');
       else if (sortDir === 'desc') { setSortKey(null); setSortDir(null); }
@@ -64,12 +70,14 @@ export default function DataTable<T extends Record<string, any>>({
   };
 
   const setFilter = (key: string, value: string) => {
+    setPage(1);
     setFilters((prev) => ({ ...prev, [key]: value }));
   };
 
   const toggleFilters = () => {
     if (showFilters) {
       setFilters({});
+      setPage(1);
     }
     setShowFilters((v) => !v);
   };
@@ -105,6 +113,10 @@ export default function DataTable<T extends Record<string, any>>({
 
     return result;
   }, [data, columns, filters, sortKey, sortDir]);
+
+  const totalPages = pageSize ? Math.max(1, Math.ceil(processedData.length / pageSize)) : 1;
+  const effectivePage = Math.min(Math.max(1, page), totalPages);
+  const pagedData = pageSize ? processedData.slice((effectivePage - 1) * pageSize, effectivePage * pageSize) : processedData;
 
   if (loading) {
     return (
@@ -193,7 +205,7 @@ export default function DataTable<T extends Record<string, any>>({
                 </td>
               </tr>
             ) : (
-              processedData.map((item, idx) => (
+              pagedData.map((item, idx) => (
                 <tr
                   key={String(item.id || idx)}
                   className={cn(
@@ -214,10 +226,31 @@ export default function DataTable<T extends Record<string, any>>({
         </table>
       </div>
       {data.length > 0 && (
-        <div className="px-2 py-2 md:px-4 md:py-3 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-400">
-          {isFiltered
-            ? `Showing ${processedData.length} of ${data.length} records`
-            : `Showing ${data.length} ${data.length === 1 ? 'record' : 'records'}`}
+        <div className="px-2 py-2 md:px-4 md:py-3 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-400 flex items-center justify-between gap-3">
+          <span>
+            {isFiltered
+              ? `Showing ${processedData.length} of ${data.length} records`
+              : `Showing ${data.length} ${data.length === 1 ? 'record' : 'records'}`}
+          </span>
+          {pageSize && totalPages > 1 && (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={effectivePage <= 1}
+                className="px-2 py-1 rounded border border-gray-200 dark:border-gray-600 disabled:opacity-40 hover:bg-gray-100 dark:hover:bg-gray-700/50"
+              >
+                Prev
+              </button>
+              <span>Page {effectivePage} of {totalPages}</span>
+              <button
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={effectivePage >= totalPages}
+                className="px-2 py-1 rounded border border-gray-200 dark:border-gray-600 disabled:opacity-40 hover:bg-gray-100 dark:hover:bg-gray-700/50"
+              >
+                Next
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

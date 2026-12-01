@@ -28,6 +28,7 @@ import {
   HiOutlineArrowTrendingUp,
   HiOutlinePlus,
   HiOutlineFunnel,
+  HiOutlineExclamationTriangle,
 } from 'react-icons/hi2';
 
 interface ItemSelection {
@@ -121,11 +122,16 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
   // keyed by eventId/eventName — that works the same regardless of
   // registrationModel, unlike its participant-based attendance numbers
   // (which assume the legacy EventParticipant table and don't apply here).
-  const [financials, setFinancials] = useState({ totalIncome: 0, totalExpenses: 0, netBalance: 0 });
+  const [financials, setFinancials] = useState({ totalIncome: 0, totalExpenses: 0, totalRefunds: 0, netBalance: 0 });
+  const [unmatchedPaymentsCount, setUnmatchedPaymentsCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [detailItem, setDetailItem] = useState<Registration | null>(null);
+  // Which attendees are selected for the Manage modal's batch check-in —
+  // default to everyone not yet checked in, same convention as the public
+  // check-in page, so "Check In Selected" with no changes checks in everyone.
+  const [selectedForCheckin, setSelectedForCheckin] = useState<Set<string>>(new Set());
   const [origin, setOrigin] = useState('');
   const [showAddRegistration, setShowAddRegistration] = useState(false);
 
@@ -136,9 +142,10 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [statsRes, regsRes] = await Promise.all([
+      const [statsRes, regsRes, unmatchedRes] = await Promise.all([
         fetch(`/api/events/${eventId}/stats`),
         fetch(`/api/events/${eventId}/items-registrations`),
+        fetch(`/api/events/${eventId}/unmatched-payments`),
       ]);
       const statsJson = await statsRes.json();
       if (statsJson.success && statsJson.data?.event) {
@@ -149,12 +156,16 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
         setFinancials({
           totalIncome: statsJson.data.totalIncome || 0,
           totalExpenses: statsJson.data.totalExpenses || 0,
+          totalRefunds: statsJson.data.totalRefunds || 0,
           netBalance: statsJson.data.netBalance || 0,
         });
       }
       const regsJson = await regsRes.json();
       if (regsJson.success) setRegistrations(regsJson.data);
       else toast.error(regsJson.error || 'Failed to load registrations');
+
+      const unmatchedJson = await unmatchedRes.json();
+      if (unmatchedJson.success) setUnmatchedPaymentsCount(unmatchedJson.data.length);
     } catch {
       toast.error('Failed to load registrations');
     } finally {
@@ -175,7 +186,6 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
   const active = registrations.filter((r) => r.registrationStatus !== 'cancelled');
   const cancelled = registrations.filter((r) => r.registrationStatus === 'cancelled').length;
   const waitlisted = active.filter((r) => r.registrationStatus === 'waitlist').length;
-  const totalRevenue = active.reduce((sum, r) => sum + parseAmount(r.totalPrice), 0);
   const totalAttendees = active.reduce((sum, r) => sum + r.participants.length, 0);
   const totalCheckins = active.reduce((sum, r) => sum + r.participants.filter((p) => p.checkedInAt).length, 0);
   const paidCount = active.filter((r) => r.paymentStatus === 'paid').length;
@@ -228,17 +238,47 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
     }
   };
 
-  const handleCheckin = async (registrationId: string, participantId: string) => {
-    setBusy(participantId);
+  const openDetail = (item: Registration) => {
+    setDetailItem(item);
+    setSelectedForCheckin(new Set(item.participants.filter((p) => !p.checkedInAt).map((p) => p.id)));
+  };
+
+  const closeDetail = () => {
+    setDetailItem(null);
+    setSelectedForCheckin(new Set());
+  };
+
+  const toggleSelectedForCheckin = (participantId: string) => {
+    setSelectedForCheckin((prev) => {
+      const next = new Set(prev);
+      if (next.has(participantId)) next.delete(participantId);
+      else next.add(participantId);
+      return next;
+    });
+  };
+
+  const handleBatchCheckin = async (registrationId: string) => {
+    const participantIds = Array.from(selectedForCheckin);
+    if (participantIds.length === 0) return;
+    // Prefixed so this doesn't collide with handleCancelRegistration's own
+    // busy===registrationId check on the same modal's Cancel button.
+    setBusy(`checkin-${registrationId}`);
     try {
-      const res = await fetch(`/api/events/${eventId}/items-registrations/${registrationId}/checkin`, {
+      const res = await fetch(`/api/events/${eventId}/items-registrations/${registrationId}/checkin-batch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ participantId }),
+        body: JSON.stringify({ participantIds }),
       });
       const json = await res.json();
-      if (json.success) { toast.success('Checked in'); load(); }
-      else toast.error(json.error || 'Failed to check in');
+      if (json.success) {
+        const failedCount = json.data.failed?.length || 0;
+        if (failedCount > 0) toast.error(`Checked in ${json.data.checkedIn.length}, ${failedCount} failed`);
+        else toast.success(`Checked in ${json.data.checkedIn.length}`);
+        setSelectedForCheckin(new Set());
+        load();
+      } else {
+        toast.error(json.error || 'Failed to check in');
+      }
     } catch {
       toast.error('Failed to check in');
     } finally {
@@ -450,11 +490,17 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
   });
   const setParticipantFilter = (key: keyof typeof participantFilters, value: string) => {
     setParticipantFilters((prev) => ({ ...prev, [key]: value }));
+    setParticipantPage(1);
   };
   const toggleParticipantFilters = () => {
-    if (showParticipantFilters) setParticipantFilters({ registeredBy: '', email: '', itemLabel: '', behavior: '', participantName: '', status: '' });
+    if (showParticipantFilters) {
+      setParticipantFilters({ registeredBy: '', email: '', itemLabel: '', behavior: '', participantName: '', status: '' });
+      setParticipantPage(1);
+    }
     setShowParticipantFilters((v) => !v);
   };
+  const PARTICIPANT_PAGE_SIZE = 25;
+  const [participantPage, setParticipantPage] = useState(1);
   const participantStatuses = useMemo(() => Array.from(new Set(participantRows.map((r) => r.status))).sort(), [participantRows]);
   const filteredParticipantRows = useMemo(() => {
     const { registeredBy, email, itemLabel, behavior, participantName, status } = participantFilters;
@@ -469,6 +515,12 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
     );
   }, [participantRows, participantFilters]);
   const isParticipantFiltered = Object.values(participantFilters).some(Boolean);
+  const participantTotalPages = Math.max(1, Math.ceil(filteredParticipantRows.length / PARTICIPANT_PAGE_SIZE));
+  const participantEffectivePage = Math.min(Math.max(1, participantPage), participantTotalPages);
+  const pagedParticipantRows = filteredParticipantRows.slice(
+    (participantEffectivePage - 1) * PARTICIPANT_PAGE_SIZE,
+    participantEffectivePage * PARTICIPANT_PAGE_SIZE,
+  );
 
   const exportParticipantsExcel = async () => {
     const { downloadExcel } = await import('@/lib/excel-export');
@@ -518,7 +570,7 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
       );
     }},
     { key: 'actions', header: 'Actions', render: (item) => (
-      <button onClick={() => setDetailItem(item)} className="text-primary-600 hover:text-primary-700 text-xs font-medium">
+      <button onClick={() => openDetail(item)} className="text-primary-600 hover:text-primary-700 text-xs font-medium">
         Manage
       </button>
     )},
@@ -585,13 +637,21 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
               View full financial breakdown &rarr;
             </Link>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-4">
-            <StatCard title="Total Income" value={formatCurrency(financials.totalIncome)} icon={<HiOutlineBanknotes className="w-5 h-5" />} tooltip="All income tagged to this event: registrations, sponsorships, and manual entries" trend={financials.totalIncome > 0 ? 'up' : undefined} />
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+            <StatCard title="Gross Income" value={formatCurrency(financials.totalIncome)} icon={<HiOutlineBanknotes className="w-5 h-5" />} tooltip="Before refunds: all income tagged to this event — registrations, sponsorships, and manual entries. Refunds shown separately" trend={financials.totalIncome > 0 ? 'up' : undefined} />
             <StatCard title="Expenses" value={formatCurrency(financials.totalExpenses)} icon={<HiOutlineBanknotes className="w-5 h-5" />} tooltip="Total expenses for this event" trend={financials.totalExpenses > 0 ? 'down' : undefined} />
-            <StatCard title="Net" value={formatCurrency(financials.netBalance)} icon={<HiOutlineBanknotes className="w-5 h-5" />} tooltip="Total income minus expenses" trend={financials.netBalance >= 0 ? 'up' : 'down'} />
+            <StatCard title="Refunds" value={formatCurrency(financials.totalRefunds)} icon={<HiOutlineBanknotes className="w-5 h-5" />} tooltip="Money paid back out — not an expense, but subtracted from Net Income" trend={financials.totalRefunds > 0 ? 'down' : undefined} />
+            <StatCard title="Net Income" value={formatCurrency(financials.netBalance)} subtitle="Gross Income − Refunds − Expenses" icon={<HiOutlineBanknotes className="w-5 h-5" />} tooltip="Gross Income minus Expenses and Refunds" trend={financials.netBalance >= 0 ? 'up' : 'down'} />
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <StatCard title="Registration Revenue" value={formatCurrency(totalRevenue)} icon={<HiOutlineBanknotes className="w-5 h-5" />} tooltip="Revenue collected specifically from paid registrations" trend={totalRevenue > 0 ? 'up' : undefined} />
+            <StatCard
+              title="Unreconciled Payments"
+              value={String(unmatchedPaymentsCount)}
+              icon={<HiOutlineExclamationTriangle className={`w-5 h-5 ${unmatchedPaymentsCount > 0 ? 'text-red-600 dark:text-red-400' : ''}`} />}
+              tooltip="Collected payments tagged to this event with no matching registration — see Add Registration (Manual Entry) to link them"
+              trend={unmatchedPaymentsCount > 0 ? 'down' : undefined}
+              className={unmatchedPaymentsCount > 0 ? 'border-l-4 border-yellow-400' : ''}
+            />
             <StatCard title="Unpaid" value={formatCurrency(totalUnpaid)} icon={<HiOutlineBanknotes className="w-5 h-5" />} tooltip="Outstanding amount from unpaid registrations" trend={totalUnpaid > 0 ? 'down' : undefined} />
             <StatCard title="Paid" value={`${paidCount} of ${active.length}`} icon={<HiOutlineBanknotes className="w-5 h-5" />} tooltip="Number of registrations that have paid" />
             <StatCard title="Attendees" value={String(totalAttendees)} icon={<HiOutlineUserGroup className="w-5 h-5" />} />
@@ -599,7 +659,7 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
 
           <div>
             <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-3">Registrations</h2>
-            <DataTable columns={columns} data={rows} emptyMessage="No registrations yet" onRowClick={(item) => setDetailItem(item)} />
+            <DataTable columns={columns} data={rows} emptyMessage="No registrations yet" onRowClick={(item) => openDetail(item)} pageSize={25} />
           </div>
 
           <div>
@@ -706,7 +766,7 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
                         <tr>
                           <td colSpan={9 + participantFieldLabels.length} className="px-3 py-8 text-center font-sans text-sm text-gray-400 dark:text-gray-500">No matching participants</td>
                         </tr>
-                      ) : filteredParticipantRows.map((row, i) => {
+                      ) : pagedParticipantRows.map((row, i) => {
                         const behaviorClass = row.behavior === 'General Attendance'
                           ? 'bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300'
                           : row.behavior === 'Activity'
@@ -746,10 +806,31 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
                     </tbody>
                   </table>
                 </div>
-                <div className="px-3 py-2 border-t border-gray-200 dark:border-gray-700 font-sans text-xs text-gray-500 dark:text-gray-400">
-                  {isParticipantFiltered
-                    ? `Showing ${filteredParticipantRows.length} of ${participantRows.length} rows`
-                    : `Showing ${participantRows.length} ${participantRows.length === 1 ? 'row' : 'rows'}`}
+                <div className="px-3 py-2 border-t border-gray-200 dark:border-gray-700 font-sans text-xs text-gray-500 dark:text-gray-400 flex items-center justify-between gap-3">
+                  <span>
+                    {isParticipantFiltered
+                      ? `Showing ${filteredParticipantRows.length} of ${participantRows.length} rows`
+                      : `Showing ${participantRows.length} ${participantRows.length === 1 ? 'row' : 'rows'}`}
+                  </span>
+                  {participantTotalPages > 1 && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        onClick={() => setParticipantPage((p) => Math.max(1, p - 1))}
+                        disabled={participantEffectivePage <= 1}
+                        className="px-2 py-1 rounded border border-gray-200 dark:border-gray-600 disabled:opacity-40 hover:bg-gray-100 dark:hover:bg-gray-700/50"
+                      >
+                        Prev
+                      </button>
+                      <span>Page {participantEffectivePage} of {participantTotalPages}</span>
+                      <button
+                        onClick={() => setParticipantPage((p) => Math.min(participantTotalPages, p + 1))}
+                        disabled={participantEffectivePage >= participantTotalPages}
+                        className="px-2 py-1 rounded border border-gray-200 dark:border-gray-600 disabled:opacity-40 hover:bg-gray-100 dark:hover:bg-gray-700/50"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -822,24 +903,55 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
               })()}
 
               <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500 mb-1.5">Attendees</h4>
+                {(() => {
+                  const pending = detailItem.participants.filter((p) => !p.checkedInAt);
+                  const canCheckin = detailItem.registrationStatus !== 'cancelled' && pending.length > 0;
+                  const allPendingSelected = canCheckin && pending.every((p) => selectedForCheckin.has(p.id));
+                  return (
+                    <div className="flex items-center justify-between mb-1.5">
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">Attendees</h4>
+                      {canCheckin && (
+                        <button
+                          onClick={() => setSelectedForCheckin(allPendingSelected ? new Set() : new Set(pending.map((p) => p.id)))}
+                          className="text-xs text-primary-600 hover:text-primary-700"
+                        >
+                          {allPendingSelected ? 'Deselect all' : 'Select all'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
                 {detailItem.participants.length === 0 ? (
                   <p className="text-xs text-gray-500 dark:text-gray-400">No named attendees recorded.</p>
                 ) : (
                   <div className="space-y-1">
                     {detailItem.participants.map((p) => (
                       <div key={p.id} className="flex items-center gap-2 text-sm">
+                        {!p.checkedInAt && detailItem.registrationStatus !== 'cancelled' && (
+                          <input
+                            type="checkbox"
+                            checked={selectedForCheckin.has(p.id)}
+                            onChange={() => toggleSelectedForCheckin(p.id)}
+                            className="w-3.5 h-3.5"
+                          />
+                        )}
                         <span className="flex-1 text-gray-700 dark:text-gray-300">{p.name}{p.age ? ` (${p.age})` : ''}</span>
-                        {p.checkedInAt ? (
+                        {p.checkedInAt && (
                           <span className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1"><HiOutlineCheckCircle className="w-3.5 h-3.5" /> Checked in</span>
-                        ) : detailItem.registrationStatus !== 'cancelled' ? (
-                          <button onClick={() => handleCheckin(detailItem.id, p.id)} disabled={busy === p.id} className="text-xs text-primary-600 hover:text-primary-700">
-                            Check in
-                          </button>
-                        ) : null}
+                        )}
                       </div>
                     ))}
                   </div>
+                )}
+                {detailItem.participants.some((p) => !p.checkedInAt) && detailItem.registrationStatus !== 'cancelled' && (
+                  <button
+                    onClick={() => handleBatchCheckin(detailItem.id)}
+                    disabled={busy === `checkin-${detailItem.id}` || selectedForCheckin.size === 0}
+                    className="mt-2 w-full px-3 py-1.5 rounded-lg bg-primary-600 text-white hover:bg-primary-700 text-xs font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5"
+                  >
+                    {busy === `checkin-${detailItem.id}` && <span className="w-3 h-3 border-2 border-white/40 border-t-white rounded-full animate-spin" />}
+                    {busy === `checkin-${detailItem.id}` ? 'Checking in…' : `Check In Selected (${selectedForCheckin.size})`}
+                  </button>
                 )}
               </div>
 
@@ -948,7 +1060,7 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
             </div>
 
             <div className="flex justify-end mt-4">
-              <button onClick={() => setDetailItem(null)} className="btn-secondary">Close</button>
+              <button onClick={closeDetail} className="btn-secondary">Close</button>
             </div>
           </div>
         </div>
