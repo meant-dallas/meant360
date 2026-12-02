@@ -80,13 +80,13 @@ export default function ItemsEventHomeClient({ event, socialLinks, sponsors }: I
       style={{ '--btn-color': theme.btnColor, '--btn-hover': theme.btnHover, '--btn-ring': theme.btnRing } as React.CSSProperties}
     >
       {/* ═══ HEADER ═══ */}
-      <header className="h-[70px] bg-white border-b border-slate-200 sticky top-0 z-10 flex items-center justify-between px-5 lg:px-0">
+      <header className="h-[70px] bg-white border-b border-slate-200 sticky top-0 z-20 flex items-center justify-between px-5 lg:px-0">
         <div className="max-w-[1120px] w-full mx-auto flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <img src={event.categoryLogoUrl || '/logo.png'} alt="" className="w-9 h-9 rounded-lg object-cover border border-slate-100" />
             <div>
-              <p className="font-extrabold tracking-wide text-slate-900 text-sm leading-none">MEANT360</p>
-              <p className="text-[10px] text-slate-400 font-semibold mt-0.5">EVENTS &amp; COMMUNITY</p>
+              <p className="font-extrabold tracking-wide text-slate-900 text-sm leading-none">MEANT</p>
+              <p className="text-[10px] text-slate-400 font-semibold mt-0.5">Malayalee Engineers&apos; Association of North Texas</p>
             </div>
           </div>
           <span className="text-[11px] font-bold tracking-wide" style={{ color: 'var(--btn-color)' }}>&#9679; EVENT PORTAL</span>
@@ -95,7 +95,7 @@ export default function ItemsEventHomeClient({ event, socialLinks, sponsors }: I
 
       <main className="max-w-[1120px] w-full mx-auto px-5 py-7 pb-28">
         <p className="text-xs text-slate-400 mb-4">
-          MEANT360 &nbsp;/&nbsp; <span className="text-slate-600 font-semibold">Upcoming Events</span> &nbsp;/&nbsp; {event.name}
+          MEANT &nbsp;/&nbsp; <span className="text-slate-600 font-semibold">Upcoming Events</span> &nbsp;/&nbsp; {event.name}
         </p>
 
         {/* ═══ HERO ═══ */}

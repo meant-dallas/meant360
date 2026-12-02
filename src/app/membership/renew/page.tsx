@@ -5,7 +5,7 @@ import MembershipRenewClient from './MembershipRenewClient';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Renew Membership | MEANT 360',
+  title: 'Renew Membership | MEANT',
   description: 'Renew your membership in the Malayalee Engineers\' Association of North Texas',
 };
 

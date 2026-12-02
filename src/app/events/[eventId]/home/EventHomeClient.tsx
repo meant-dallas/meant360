@@ -172,7 +172,7 @@ export default function EventHomeClient({ event, socialLinks, sponsors }: EventH
 
           {/* Eyebrow strip */}
           <motion.div variants={itemVariants} className="flex items-center justify-between px-1 mb-2">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">MEANT360</span>
+            <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">MEANT</span>
             <span
               className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest"
               style={{ color: eventIsToday ? '#10b981' : event.status === 'Completed' ? '#94a3b8' : event.status === 'Cancelled' ? '#f87171' : 'var(--btn-color)' }}
