@@ -294,6 +294,7 @@ export default function EventsPage() {
   };
 
   const handleDuplicateItemsEvent = async (record: EventRecord) => {
+    if (!confirm(`Duplicate "${record.name}"? This immediately creates a new event.`)) return;
     setCreatingItemsEvent(true);
     try {
       const res = await fetch('/api/events', {

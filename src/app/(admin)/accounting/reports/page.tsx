@@ -26,6 +26,10 @@ interface AnnualReport {
 
 interface EventOption { id: string; name: string }
 
+function sortByAmountAsc(byCategory: Record<string, number>): [string, number][] {
+  return Object.entries(byCategory).sort(([, a], [, b]) => a - b);
+}
+
 export default function ReportsPage() {
   const searchParams = useSearchParams();
   const urlEventId = searchParams.get('eventId') || '';
@@ -120,7 +124,7 @@ export default function ReportsPage() {
       yPos += 3;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const incomeRows: any[][] = [
-        ...Object.entries(data.incomeByCategory).map(([cat, amount]) => [cat, formatCurrency(amount)]),
+        ...sortByAmountAsc(data.incomeByCategory).map(([cat, amount]) => [cat, formatCurrency(amount)]),
         [{ content: 'Total Gross Income', styles: { fontStyle: 'bold' } }, { content: formatCurrency(data.totalIncome), styles: { fontStyle: 'bold', textColor: [22, 163, 74] } }],
       ];
       if (data.totalFees > 0) {
@@ -148,7 +152,7 @@ export default function ReportsPage() {
         autoTable(doc, {
           startY: yPos,
           body: [
-            ...Object.entries(data.refundsByCategory).map(([cat, amount]) => [cat, `-${formatCurrency(amount)}`]),
+            ...sortByAmountAsc(data.refundsByCategory).map(([cat, amount]) => [cat, `-${formatCurrency(amount)}`]),
             [{ content: 'Total Refunds', styles: { fontStyle: 'bold' as const } }, { content: `-${formatCurrency(data.totalRefunds)}`, styles: { fontStyle: 'bold' as const, textColor: [234, 88, 12] } }],
           ],
           margin: { left: 14, right: 14 },
@@ -166,7 +170,7 @@ export default function ReportsPage() {
       autoTable(doc, {
         startY: yPos,
         body: [
-          ...Object.entries(data.expenseByCategory).map(([cat, amount]) => [cat, formatCurrency(amount)]),
+          ...sortByAmountAsc(data.expenseByCategory).map(([cat, amount]) => [cat, formatCurrency(amount)]),
           [{ content: 'Total Expenses', styles: { fontStyle: 'bold' as const } }, { content: formatCurrency(data.totalExpenses), styles: { fontStyle: 'bold' as const, textColor: [220, 38, 38] } }],
         ],
         margin: { left: 14, right: 14 },
@@ -260,15 +264,15 @@ export default function ReportsPage() {
     const rows: string[][] = [
       ['Category', 'Amount'],
       ...(beginning !== 0 ? [['Beginning Balance', beginning.toFixed(2)]] : []),
-      ...Object.entries(data.incomeByCategory).map(([cat, amount]) => [`Income: ${cat}`, amount.toFixed(2)]),
+      ...sortByAmountAsc(data.incomeByCategory).map(([cat, amount]) => [`Income: ${cat}`, amount.toFixed(2)]),
       ['Total Gross Income', data.totalIncome.toFixed(2)],
       ...(data.totalFees > 0 ? [
         ['Less: Processing Fees', (-data.totalFees).toFixed(2)],
         ['Net Income', netIncomeAfterFees.toFixed(2)],
       ] : []),
-      ...Object.entries(data.refundsByCategory).map(([cat, amount]) => [`Refund: ${cat}`, (-amount).toFixed(2)]),
+      ...sortByAmountAsc(data.refundsByCategory).map(([cat, amount]) => [`Refund: ${cat}`, (-amount).toFixed(2)]),
       ...(data.totalRefunds > 0 ? [['Total Refunds', (-data.totalRefunds).toFixed(2)]] : []),
-      ...Object.entries(data.expenseByCategory).map(([cat, amount]) => [`Expense: ${cat}`, amount.toFixed(2)]),
+      ...sortByAmountAsc(data.expenseByCategory).map(([cat, amount]) => [`Expense: ${cat}`, amount.toFixed(2)]),
       ['Total Expenses', data.totalExpenses.toFixed(2)],
       ['Net Surplus / Deficit', data.netIncome.toFixed(2)],
       ...(beginning !== 0 ? [['Ending Balance', (beginning + data.netIncome).toFixed(2)]] : []),
@@ -360,7 +364,7 @@ function AnnualSummaryReport({ data: d, eventMode, beginningBalance }: { data: A
           {/* Income Section */}
           <div>
             <h4 className="font-semibold text-sm mb-2 text-green-600">Income by Category (Gross)</h4>
-            {Object.entries(d.incomeByCategory).map(([cat, amount]) => (
+            {sortByAmountAsc(d.incomeByCategory).map(([cat, amount]) => (
               <div key={cat} className="flex justify-between text-sm py-1 border-b border-gray-100 dark:border-gray-800">
                 <span>{cat}</span><span>{formatCurrency(amount)}</span>
               </div>
@@ -385,7 +389,7 @@ function AnnualSummaryReport({ data: d, eventMode, beginningBalance }: { data: A
           {d.totalRefunds > 0 && (
             <div>
               <h4 className="font-semibold text-sm mb-2 text-amber-600">Refunds by Category</h4>
-              {Object.entries(d.refundsByCategory).map(([cat, amount]) => (
+              {sortByAmountAsc(d.refundsByCategory).map(([cat, amount]) => (
                 <div key={cat} className="flex justify-between text-sm py-1 border-b border-gray-100 dark:border-gray-800">
                   <span>{cat}</span><span>-{formatCurrency(amount)}</span>
                 </div>
@@ -400,7 +404,7 @@ function AnnualSummaryReport({ data: d, eventMode, beginningBalance }: { data: A
           <div>
             <h4 className="font-semibold text-sm mb-2 text-red-600">Expenses by Category</h4>
             {Object.entries(d.expenseByCategory).length > 0 ? (
-              Object.entries(d.expenseByCategory).map(([cat, amount]) => (
+              sortByAmountAsc(d.expenseByCategory).map(([cat, amount]) => (
                 <div key={cat} className="flex justify-between text-sm py-1 border-b border-gray-100 dark:border-gray-800">
                   <span>{cat}</span><span>{formatCurrency(amount)}</span>
                 </div>
