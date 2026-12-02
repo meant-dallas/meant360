@@ -1362,30 +1362,51 @@ export async function getItemsRegistrationsForEvent(eventId: string) {
 
 /**
  * FinRawTransaction income rows for this event with no matching
- * EventItemRegistration (matched by transactionId <-> externalId) — the
- * "payment captured but registration never got recorded" gap. Used to power
- * the admin's manual reconciliation entry point. A transaction with no
- * externalId at all (e.g. a hand-entered accounting row) is always included
- * — it can never be conclusively matched, so it's left for a human to
- * decide rather than silently hidden.
+ * EventItemRegistration — the "payment captured but registration never got
+ * recorded" gap. Used to power the admin's manual reconciliation entry
+ * point. A transaction with no externalId at all (e.g. a hand-entered
+ * accounting row) is always included — it can never be conclusively
+ * matched, so it's left for a human to decide rather than silently hidden.
+ *
+ * Matched two ways, since a registration can have more than one payment
+ * (e.g. the base registration plus an activity added and paid separately)
+ * but only ever stores one `transactionId`:
+ *  - by transactionId <-> externalId, for the one payment a registration
+ *    does store, and
+ *  - by payer email against the registration's contactEmail, which catches
+ *    every OTHER payment the same registrant made that the single
+ *    transactionId field can't reference.
+ * Without the email match, every split-payment registrant's second (or
+ * third) transaction would permanently show up here as "unreconciled" even
+ * though they're already fully registered and paid — risking an admin
+ * creating a duplicate registration for someone who already has one.
  */
 export async function getUnmatchedPaymentsForEvent(eventId: string) {
   await requireItemsEvent(eventId);
 
-  const transactions = await prisma.finRawTransaction.findMany({
-    where: { eventId, type: 'income', excluded: false },
-    orderBy: { transactionDate: 'desc' },
-  });
+  const [transactions, registrations] = await Promise.all([
+    prisma.finRawTransaction.findMany({
+      where: { eventId, type: 'income', excluded: false },
+      orderBy: { transactionDate: 'desc' },
+    }),
+    // No registrationStatus filter — a payment tied to a cancelled
+    // registration is still explained by that existing record, not an
+    // unreconciled gap to fix by creating a brand-new one.
+    prisma.eventItemRegistration.findMany({
+      where: { eventId },
+      select: { transactionId: true, contactEmail: true },
+    }),
+  ]);
 
-  const usedTransactionIds = new Set(
-    (await prisma.eventItemRegistration.findMany({
-      where: { eventId, NOT: { transactionId: '' } },
-      select: { transactionId: true },
-    })).map((r) => r.transactionId),
-  );
+  const usedTransactionIds = new Set(registrations.filter((r) => r.transactionId).map((r) => r.transactionId));
+  const registeredEmails = new Set(registrations.map((r) => r.contactEmail.toLowerCase().trim()).filter(Boolean));
 
   return transactions
-    .filter((t) => !t.externalId || !usedTransactionIds.has(t.externalId))
+    .filter((t) => {
+      if (t.externalId && usedTransactionIds.has(t.externalId)) return false;
+      if (t.payerEmail && registeredEmails.has(t.payerEmail.toLowerCase().trim())) return false;
+      return true;
+    })
     .map((t) => ({
       id: t.id,
       provider: t.provider,
@@ -1482,7 +1503,7 @@ export async function checkinItemsParticipant(
 export async function checkinItemsParticipants(
   registrationId: string,
   participantIds: string[],
-  opts: { membershipRenewal?: MembershipRenewalInput; skipMembershipCheck?: boolean; payment?: CheckinPaymentInput } = {},
+  opts: { membershipRenewal?: MembershipRenewalInput; skipMembershipCheck?: boolean; skipPaymentCheck?: boolean; payment?: CheckinPaymentInput } = {},
 ): Promise<{ checkedIn: Record<string, string>[]; failed: { participantId: string; error: string }[] }> {
   if (participantIds.length === 0) return { checkedIn: [], failed: [] };
 
@@ -1492,7 +1513,10 @@ export async function checkinItemsParticipants(
   // added after the fact) owes a balance regardless of member/guest type —
   // same PaymentRequiredError/client-supplies-it-or-gets-blocked shape as
   // the membership renewal gate just above, one check-in step later.
-  const owed = registration.paymentStatus !== 'paid' && parseAmount(registration.totalPrice) > 0;
+  // skipPaymentCheck is staff-only (see the checkin-batch route) — an admin
+  // manually checking people in at the door can see the Paid/Unpaid badge
+  // themselves and is trusted to decide, rather than being blocked here.
+  const owed = !opts.skipPaymentCheck && registration.paymentStatus !== 'paid' && parseAmount(registration.totalPrice) > 0;
   if (owed) {
     if (!opts.payment) throw new PaymentRequiredError();
     registration = await eventItemRegistrationRepository.update(registrationId, {

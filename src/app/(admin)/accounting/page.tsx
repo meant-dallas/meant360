@@ -18,9 +18,11 @@ import {
 interface OverviewData {
   totalIncome: number;
   totalExpenses: number;
+  totalRefunds: number;
   netBalance: number;
   incomeByCategory: Record<string, number>;
   expenseByCategory: Record<string, number>;
+  refundsByCategory: Record<string, number>;
   uncategorized: number;
   arOutstanding: number;
   apOutstanding: number;
@@ -56,8 +58,8 @@ export default function AccountingDashboardPage() {
   useEffect(() => { fetchData(); }, [fetchData]);
 
   const d = data ?? {
-    totalIncome: 0, totalExpenses: 0, netBalance: 0,
-    incomeByCategory: {}, expenseByCategory: {},
+    totalIncome: 0, totalExpenses: 0, totalRefunds: 0, netBalance: 0,
+    incomeByCategory: {}, expenseByCategory: {}, refundsByCategory: {},
     uncategorized: 0, arOutstanding: 0, apOutstanding: 0,
     transactionStats: { completed: 0, pending: 0, uncategorized: 0, total: 0 },
   };
@@ -87,11 +89,11 @@ export default function AccountingDashboardPage() {
       ) : (
         <>
           {/* Key Stats */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
             <StatCard
-              title="Total Income"
+              title="Gross Income"
               value={formatCurrency(d.totalIncome)}
-              subtitle={`${d.transactionStats.total} transactions`}
+              subtitle={`${d.transactionStats.total} transactions (gross)`}
               icon={<HiOutlineArrowTrendingUp className="w-5 h-5" />}
               trend="up"
             />
@@ -103,9 +105,16 @@ export default function AccountingDashboardPage() {
               trend="down"
             />
             <StatCard
+              title="Refunds"
+              value={formatCurrency(d.totalRefunds)}
+              subtitle="Money paid back out"
+              icon={<HiOutlineArrowTrendingDown className="w-5 h-5" />}
+              trend={d.totalRefunds > 0 ? 'down' : undefined}
+            />
+            <StatCard
               title="Net Balance"
               value={formatCurrency(d.netBalance)}
-              subtitle="Income minus expenses (incl. unpaid bills)"
+              subtitle="Income minus expenses and refunds (incl. unpaid bills)"
               icon={<HiOutlineBanknotes className="w-5 h-5" />}
               trend={d.netBalance >= 0 ? 'up' : 'down'}
             />
@@ -177,7 +186,7 @@ export default function AccountingDashboardPage() {
 
           {/* Category Breakdown */}
           <div className="mb-6">
-            <FinanceCategoryBreakdown incomeByCategory={d.incomeByCategory} expenseByCategory={d.expenseByCategory} />
+            <FinanceCategoryBreakdown incomeByCategory={d.incomeByCategory} expenseByCategory={d.expenseByCategory} refundsByCategory={d.refundsByCategory} />
           </div>
 
           {/* Events — browse each event's own income/expense/net. Deliberately

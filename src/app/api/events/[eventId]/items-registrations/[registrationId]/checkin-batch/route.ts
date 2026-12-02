@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { jsonResponse, errorResponse, validateBody, isRegistrationOwnerOrStaff } from '@/lib/api-helpers';
+import { jsonResponse, errorResponse, validateBody, isRegistrationOwnerOrStaff, getSessionRole } from '@/lib/api-helpers';
 import { itemsCheckinBatchSchema } from '@/types/schemas';
 import { checkinItemsParticipants, MembershipRenewalRequiredError, PaymentRequiredError } from '@/services/event-items.service';
 import { eventItemRegistrationRepository } from '@/repositories';
@@ -26,7 +26,16 @@ export async function POST(
     const authorized = await isRegistrationOwnerOrStaff(request, params.eventId, registration.contactEmail);
     if (!authorized) return errorResponse('Please verify your email before checking in', 401);
 
-    const result = await checkinItemsParticipants(params.registrationId, validated.participantIds, { membershipRenewal: validated.membershipRenewal, payment: validated.payment });
+    // Same staff bypass as the single checkin route — see its comment.
+    const { role } = await getSessionRole();
+    const isAdminOrCommittee = role === 'admin' || role === 'committee';
+
+    const result = await checkinItemsParticipants(params.registrationId, validated.participantIds, {
+      membershipRenewal: validated.membershipRenewal,
+      payment: validated.payment,
+      skipMembershipCheck: isAdminOrCommittee,
+      skipPaymentCheck: isAdminOrCommittee,
+    });
     return jsonResponse(result);
   } catch (error) {
     if (error instanceof NotFoundError) return errorResponse(error.message, 404);
