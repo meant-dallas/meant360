@@ -82,6 +82,8 @@ export async function POST(request: NextRequest) {
         </div>
       `,
       'system@meant360.org',
+      undefined,
+      `Your MEANT 360 verification code is: ${token}\n\nThis code expires in 10 minutes. If you did not request this code, you can safely ignore this email.`,
     );
 
     if (!emailResult.success) {

@@ -18,11 +18,11 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   try {
     const event = await getPublicDetail(params.eventId);
     return {
-      title: `Check In - ${event.name} | MEANT 360`,
+      title: `Check In - ${event.name} | MEANT`,
       description: `Check in to ${event.name}`,
     };
   } catch {
-    return { title: 'Check In | MEANT 360' };
+    return { title: 'Check In | MEANT' };
   }
 }
 

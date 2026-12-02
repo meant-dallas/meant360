@@ -40,15 +40,15 @@ async function getUserRole(email: string): Promise<{ role: UserRole | null; memb
 // server-issued — it is never trusted as proof of anything about identity
 // or authorization (see docs/unified-registration-checkin-flow.html's
 // security boundary section).
-function recoverItemsEventFromCallbackCookie(): { eventId: string; mode: 'register' | 'checkin' } | null {
+function recoverItemsEventFromCallbackCookie(): { eventId: string; mode: 'register' | 'checkin' | 'event-portal' } | null {
   try {
     const store = cookies();
     const raw = store.get('__Secure-next-auth.callback-url')?.value || store.get('next-auth.callback-url')?.value;
     if (!raw) return null;
     const decoded = decodeURIComponent(raw);
-    const match = decoded.match(/\/events\/([^/?]+)\/(register|checkin)/);
+    const match = decoded.match(/\/events\/([^/?]+)\/(register|checkin|event-portal)/);
     if (!match) return null;
-    return { eventId: match[1], mode: match[2] as 'register' | 'checkin' };
+    return { eventId: match[1], mode: match[2] as 'register' | 'checkin' | 'event-portal' };
   } catch (error) {
     // cookies() throwing here (outside a request context, or an
     // unsupported NextAuth/Next.js combination) means the Google-fallback

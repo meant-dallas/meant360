@@ -53,6 +53,7 @@ export async function sendEmail(
   htmlBody: string,
   sentBy: string,
   from?: string,
+  textBody?: string,
 ): Promise<SendResult> {
   if (!isProductionEnv()) subject = `[DEV] ${subject}`;
   // Strip Mailchimp merge tags (e.g. *|MC_PREVIEW_TEXT|*) that are never
@@ -88,12 +89,12 @@ export async function sendEmail(
 
   // For large sends (>100), fire-and-forget with background batching
   if (to.length > BULK_THRESHOLD) {
-    sendInBatches(to, subject, htmlBody, sentBy, fromAddress);
+    sendInBatches(to, subject, htmlBody, sentBy, fromAddress, textBody);
     return { success: true, provider: 'ionos', sent: 0, queued: to.length };
   }
 
   // For smaller sends, wait for completion and return results
-  return sendDirect(to, subject, htmlBody, sentBy, fromAddress);
+  return sendDirect(to, subject, htmlBody, sentBy, fromAddress, textBody);
 }
 
 async function trySendMail(
@@ -102,12 +103,14 @@ async function trySendMail(
   recipient: string,
   subject: string,
   htmlBody: string,
+  textBody?: string,
 ) {
   await transport.sendMail({
     from: fromAddress,
     to: recipient,
     subject,
     html: htmlBody,
+    ...(textBody && { text: textBody }),
   });
 }
 
@@ -117,6 +120,7 @@ async function sendDirect(
   htmlBody: string,
   sentBy: string,
   fromAddress: string,
+  textBody?: string,
 ): Promise<SendResult> {
   let transport = createTransport(587);
   let currentPort = 587;
@@ -128,14 +132,14 @@ async function sendDirect(
     for (const recipient of recipients) {
       try {
         try {
-          await trySendMail(transport, fromAddress, recipient, subject, htmlBody);
+          await trySendMail(transport, fromAddress, recipient, subject, htmlBody, textBody);
         } catch (primaryErr) {
           // If port 587 fails, fall back to 465
           if (currentPort === 587) {
             transport.close();
             transport = createTransport(465);
             currentPort = 465;
-            await trySendMail(transport, fromAddress, recipient, subject, htmlBody);
+            await trySendMail(transport, fromAddress, recipient, subject, htmlBody, textBody);
           } else {
             throw primaryErr;
           }
@@ -200,6 +204,7 @@ async function sendInBatches(
   htmlBody: string,
   sentBy: string,
   fromAddress: string,
+  textBody?: string,
 ): Promise<SendResult> {
   let totalSent = 0;
   let totalFailed = 0;
@@ -207,7 +212,7 @@ async function sendInBatches(
 
   for (let i = 0; i < allRecipients.length; i += BATCH_SIZE) {
     const batch = allRecipients.slice(i, i + BATCH_SIZE);
-    const result = await sendDirect(batch, subject, htmlBody, sentBy, fromAddress);
+    const result = await sendDirect(batch, subject, htmlBody, sentBy, fromAddress, textBody);
     totalSent += result.sent || 0;
     totalFailed += result.failed || 0;
     if (result.error) allErrors.push(result.error);

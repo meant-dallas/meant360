@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { formatDate, formatCurrency, fetchWithTimeout, parseAmount } from '@/lib/utils';
+import { formatDate, formatCurrency, fetchWithTimeout, parseAmount, todayCST } from '@/lib/utils';
 import { capturePaymentFlowError, addPaymentFlowBreadcrumb } from '@/lib/payment-observability';
 import { useGoogleFallbackEmail } from '@/hooks/useGoogleFallbackEmail';
 import PublicLayout from '@/components/events/PublicLayout';
@@ -13,6 +13,7 @@ import GoogleSignInChooser from '@/components/events/GoogleSignInChooser';
 import PaymentForm from '@/components/events/PaymentForm';
 import DynamicFormRenderer, { validateDynamicFields } from '@/components/events/DynamicFormRenderer';
 import FieldError from '@/components/ui/FieldError';
+import OtpInput from '@/components/ui/OtpInput';
 import { validateName, validateAge, validateNameRequired } from '@/lib/validation';
 import { calculateItemsPrice, collectGeneralAttendanceWaivedNames, countUnwaivedRosterNames, type ItemPriceInput } from '@/lib/pricing';
 import toast from 'react-hot-toast';
@@ -450,6 +451,7 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
   };
 
   const handleVerifyCode = async () => {
+    if (otpVerifying) return;
     setOtpError('');
     if (otpCode.trim().length !== 6) { setOtpError('Enter the 6-digit code.'); return; }
     setOtpVerifying(true);
@@ -478,7 +480,10 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
     });
   };
 
+  const checkinAllowedToday = !event.date || event.date === todayCST();
+
   const handleCompleteCheckin = async () => {
+    if (!checkinAllowedToday) return;
     if (!registration || selectedForCheckin.size === 0) return;
     if (requiresRenewalNow) { setRenewalReturnStep('checkin'); setStep('renewal_required'); return; }
     if (registrationOutstandingBalance > 0) { setStep('registration_payment'); return; }
@@ -923,15 +928,15 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
               <p className="text-xs text-amber-800">We couldn&apos;t match your Google account to a member on file. Please enter the OTP code received to proceed as a guest.</p>
             </div>
           )}
-          <input
-            type="text"
-            inputMode="numeric"
-            maxLength={6}
+          <OtpInput
             value={otpCode}
-            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            onChange={setOtpCode}
+            onComplete={handleVerifyCode}
+            onEnter={handleVerifyCode}
+            disabled={otpVerifying}
+            autoFocus
             placeholder="000000"
             className="w-full text-center text-2xl font-bold font-mono tabular-nums tracking-widest input"
-            onKeyDown={(e) => { if (e.key === 'Enter') handleVerifyCode(); }}
           />
           {otpError && <p className="text-sm text-red-600 text-center">{otpError}</p>}
           <button onClick={handleVerifyCode} disabled={otpVerifying || otpCode.length !== 6} className="btn-primary w-full">{otpVerifying ? 'Verifying…' : 'Verify'}</button>
@@ -1352,14 +1357,16 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
           <div className="px-4 py-3 border-t border-slate-100">
             <button
               onClick={handleCompleteCheckin}
-              disabled={completingCheckin || selectedForCheckin.size === 0}
+              disabled={!checkinAllowedToday || completingCheckin || selectedForCheckin.size === 0}
               className="btn-primary w-full disabled:opacity-50"
             >
-              {completingCheckin
-                ? 'Checking in…'
-                : (requiresRenewalNow || registrationOutstandingBalance > 0)
-                  ? 'Continue to Payment'
-                  : `Complete Check-In (${selectedForCheckin.size})`}
+              {!checkinAllowedToday
+                ? `Check-in opens ${formatDate(event.date)}`
+                : completingCheckin
+                  ? 'Checking in…'
+                  : (requiresRenewalNow || registrationOutstandingBalance > 0)
+                    ? 'Continue to Payment'
+                    : `Complete Check-In (${selectedForCheckin.size})`}
             </button>
           </div>
         </div>

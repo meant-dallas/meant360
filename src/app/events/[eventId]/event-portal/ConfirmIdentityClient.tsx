@@ -8,6 +8,7 @@ import { getEventTheme } from '@/lib/event-theme';
 import { useGoogleFallbackEmail } from '@/hooks/useGoogleFallbackEmail';
 import PublicLayout from '@/components/events/PublicLayout';
 import GoogleSignInChooser from '@/components/events/GoogleSignInChooser';
+import OtpInput from '@/components/ui/OtpInput';
 import { StatusBadge, initials } from '@/components/events/StatusBadge';
 import { SponsorGroupList } from '@/components/events/EventSponsorsSection';
 import { EventDescription } from '@/components/events/EventDescription';
@@ -89,8 +90,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
   const { data: session } = useSession();
   const [step, setStep] = useState<Step>('identify');
   const [email, setEmail] = useState('');
-  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
-  const otpCode = otpDigits.join('');
+  const [otpCode, setOtpCode] = useState('');
   const [otpSending, setOtpSending] = useState(false);
   const [otpVerifying, setOtpVerifying] = useState(false);
   const [otpError, setOtpError] = useState('');
@@ -101,7 +101,6 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
   // appears; only renders the identify step once we know for sure there's
   // no session/guest cookie to resume.
   const [checkingSession, setCheckingSession] = useState(true);
-  const otpDigitRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   const [isMember, setIsMember] = useState(false);
   const [requiresRenewal, setRequiresRenewal] = useState(false);
@@ -184,6 +183,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
   };
 
   const handleVerifyCode = async () => {
+    if (otpVerifying) return;
     setOtpError('');
     if (otpCode.trim().length !== 6) { setOtpError('Enter the 6-digit code.'); return; }
     setOtpVerifying(true);
@@ -201,25 +201,6 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
     } finally {
       setOtpVerifying(false);
     }
-  };
-
-  const handleOtpDigitChange = (index: number, raw: string) => {
-    const digit = raw.replace(/\D/g, '').slice(-1);
-    setOtpDigits((prev) => prev.map((d, i) => (i === index ? digit : d)));
-    if (digit && index < 5) otpDigitRefs.current[index + 1]?.focus();
-  };
-
-  const handleOtpDigitKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace' && !otpDigits[index] && index > 0) otpDigitRefs.current[index - 1]?.focus();
-    if (e.key === 'Enter') handleVerifyCode();
-  };
-
-  const handleOtpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
-    if (!pasted) return;
-    e.preventDefault();
-    setOtpDigits(Array.from({ length: 6 }, (_, i) => pasted[i] || ''));
-    otpDigitRefs.current[Math.min(pasted.length, 5)]?.focus();
   };
 
   const checkinAllowed = !event.date || event.date === todayCST();
@@ -251,7 +232,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
               <p className="text-slate-500 text-[15px] leading-relaxed mb-6">
                 Sign in securely to access your MEANT event registrations and participant details.
               </p>
-              <GoogleSignInChooser eventId={eventId} mode="checkin">
+              <GoogleSignInChooser eventId={eventId} mode="event-portal">
                 <div>
                   <label className="block text-xs font-extrabold tracking-wide text-slate-900 mb-2">EMAIL ADDRESS</label>
                   <input
@@ -284,7 +265,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
           {step === 'otp_verify' && (
             <div className="bg-white rounded-3xl p-8 border border-slate-200">
               <button
-                onClick={() => { googleFallbackDismissed.current = true; setStep('identify'); setOtpDigits(['', '', '', '', '', '']); setOtpError(''); setViaGoogleFallback(false); }}
+                onClick={() => { googleFallbackDismissed.current = true; setStep('identify'); setOtpCode(''); setOtpError(''); setViaGoogleFallback(false); }}
                 className="flex items-center gap-2 text-sm font-bold text-slate-600 hover:text-slate-800 mb-6"
               >
                 <HiArrowLeft className="w-4 h-4" /> {viaGoogleFallback ? 'Go back' : 'Change email address'}
@@ -303,23 +284,18 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                 </div>
               )}
               <label className="block text-xs font-extrabold tracking-wide text-slate-900 mb-2">VERIFICATION CODE</label>
-              <div className="flex gap-2 mb-4">
-                {otpDigits.map((digit, i) => (
-                  <input
-                    key={i}
-                    ref={(el) => { otpDigitRefs.current[i] = el; }}
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={1}
-                    value={digit}
-                    onChange={(e) => handleOtpDigitChange(i, e.target.value)}
-                    onKeyDown={(e) => handleOtpDigitKeyDown(i, e)}
-                    onPaste={handleOtpPaste}
-                    autoFocus={i === 0}
-                    className="w-full aspect-square text-center text-xl font-extrabold bg-white border-2 border-slate-200 rounded-xl focus:outline-none"
-                    style={{ borderColor: digit ? 'var(--btn-color)' : undefined }}
-                  />
-                ))}
+              <div className="mb-4">
+                <OtpInput
+                  variant="boxed"
+                  value={otpCode}
+                  onChange={setOtpCode}
+                  onComplete={handleVerifyCode}
+                  onEnter={handleVerifyCode}
+                  disabled={otpVerifying}
+                  autoFocus
+                  boxClassName="w-full aspect-square flex items-center justify-center text-center text-xl font-extrabold bg-white border-2 border-slate-200 rounded-xl focus:outline-none"
+                  boxStyle={(_, filled) => ({ borderColor: filled ? 'var(--btn-color)' : undefined })}
+                />
               </div>
               {otpError && <p className="text-sm text-red-600 mb-2">{otpError}</p>}
               <button
@@ -407,7 +383,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
           <div className="flex items-center gap-2.5">
             <img src={event.categoryLogoUrl || '/logo.png'} alt="" className="w-9 h-9 rounded-lg object-cover border border-slate-100" />
             <div>
-              <p className="font-extrabold tracking-wide text-slate-900 text-sm leading-none">MEANT360</p>
+              <p className="font-extrabold tracking-wide text-slate-900 text-sm leading-none">MEANT</p>
               <p className="text-[10px] text-slate-400 font-semibold mt-0.5">MY EVENT PASS</p>
             </div>
           </div>
@@ -490,7 +466,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                 <div className="relative z-10 hidden md:flex flex-col items-center gap-4">
                   {chip}
                   <div className="bg-white text-slate-900 rounded-2xl p-4 w-44 shadow-xl rotate-3">
-                    <p className="text-[9px] font-black tracking-wide text-slate-400">MEANT360 &middot; EVENT PASS</p>
+                    <p className="text-[9px] font-black tracking-wide text-slate-400">MEANT &middot; EVENT PASS</p>
                     <p className="text-base font-black leading-tight mt-2.5">{event.name}</p>
                     <p className="text-[10px] text-slate-400 mt-2.5 pt-2.5 border-t border-dashed border-slate-200">{formatDateShort(event.date).toUpperCase()}</p>
                   </div>

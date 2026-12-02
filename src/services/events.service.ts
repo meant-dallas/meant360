@@ -701,10 +701,11 @@ export function buildUpcomingEventsList(
     }
   } catch { /* ignore */ }
 
+  const today = todayCST();
   return allEvents
-    .filter((e) => e.status === 'Upcoming' && e.id !== excludeEventId && e.showOnPortal !== 'false')
+    .filter((e) => e.status === 'Upcoming' && e.date >= today && e.id !== excludeEventId && e.showOnPortal !== 'false')
     .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
-    .slice(0, 5)
+    .slice(0, 3)
     .map((e) => ({
       id: e.id,
       name: e.name,

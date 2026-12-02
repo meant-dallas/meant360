@@ -107,6 +107,8 @@ export async function sendItemsOtpCode(
       </div>
     `,
     'system',
+    undefined,
+    `Your MEANT 360 verification code is: ${token}\n\nThis code expires in 10 minutes. If you did not request this, you can safely ignore this email.`,
   );
 
   if (!emailResult.success) {

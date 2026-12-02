@@ -7,7 +7,7 @@ import GoogleIcon from '@/components/ui/GoogleIcon';
 
 interface GoogleSignInChooserProps {
   eventId: string;
-  mode: 'register' | 'checkin';
+  mode: 'register' | 'checkin' | 'event-portal';
   // The email/OTP fields — collapsed behind "Use email instead" by default
   // so Google (faster, no OTP round-trip) reads as the primary path, not an
   // equal-weight alternative.
