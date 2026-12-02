@@ -457,7 +457,7 @@ export default function EventHomeClient({ event, socialLinks, sponsors }: EventH
               explicit instead of relying on implicit ordering. */}
           {hasUpcoming && (
             <motion.div variants={itemVariants}>
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2 px-1">More from MEANT360</p>
+              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2 px-1">More from MEANT</p>
               <div className="flex gap-3 overflow-x-auto pb-1">
                 {event.upcomingEvents.map((ue, i) => {
                   const daysAway = Math.round((parseLocalDate(ue.date).getTime() - Date.now()) / 86400000);

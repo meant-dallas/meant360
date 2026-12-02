@@ -223,21 +223,43 @@ export default function ItemsEventHomeClient({ event, socialLinks, sponsors }: I
 
             {hasUpcoming && (
               <article className="bg-white border border-slate-200 rounded-2xl p-5">
-                <h2 className="text-base font-bold text-slate-900 mb-3">More from MEANT360</h2>
-                <div className="grid gap-2">
-                  {event.upcomingEvents.map((ue) => (
-                    <button
-                      key={ue.id}
-                      onClick={() => router.push(`/events/${ue.id}/home`)}
-                      className="flex items-center justify-between gap-2 p-3 border border-slate-200 rounded-xl text-left hover:bg-slate-50"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 truncate">{ue.name}</p>
-                        <p className="text-[11px] text-slate-400 mt-1">{formatDateShort(ue.date)}</p>
-                      </div>
-                      <HiOutlineChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                    </button>
-                  ))}
+                <h2 className="text-base font-bold text-slate-900 mb-3">More from MEANT</h2>
+                <div className="grid gap-2.5">
+                  {event.upcomingEvents.map((ue, i) => {
+                    const daysAway = Math.round((parseLocalDate(ue.date).getTime() - Date.now()) / 86400000);
+                    const daysLabel = daysAway <= 0 ? 'Today' : daysAway === 1 ? 'Tomorrow' : `In ${daysAway}d`;
+                    const [month, day] = formatDateShort(ue.date).split(' ');
+                    return (
+                      <button
+                        key={ue.id}
+                        onClick={() => router.push(`/events/${ue.id}/home`)}
+                        className="group flex items-center gap-3 p-3 border border-slate-200 rounded-xl text-left hover:border-slate-300 hover:shadow-md hover:-translate-y-0.5 transition-all duration-150"
+                      >
+                        <div
+                          className="flex-none w-11 h-11 rounded-lg flex flex-col items-center justify-center leading-none text-white"
+                          style={{ backgroundColor: 'var(--btn-color)' }}
+                        >
+                          <span className="text-[9px] font-bold uppercase tracking-wide opacity-90">{month}</span>
+                          <span className="text-sm font-extrabold">{day}</span>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-sm font-bold text-slate-900 truncate">{ue.name}</p>
+                            {i === 0 && (
+                              <span
+                                className="shrink-0 text-[9px] font-bold uppercase tracking-wide text-white px-1.5 py-0.5 rounded"
+                                style={{ backgroundColor: 'var(--btn-color)' }}
+                              >
+                                Next
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] font-semibold mt-0.5" style={{ color: 'var(--btn-color)' }}>{daysLabel}</p>
+                        </div>
+                        <HiOutlineChevronRight className="w-4 h-4 text-slate-300 group-hover:text-slate-500 shrink-0 transition-colors" />
+                      </button>
+                    );
+                  })}
                 </div>
               </article>
             )}

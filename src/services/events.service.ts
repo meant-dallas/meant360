@@ -705,7 +705,7 @@ export function buildUpcomingEventsList(
   return allEvents
     .filter((e) => e.status === 'Upcoming' && e.date >= today && e.id !== excludeEventId && e.showOnPortal !== 'false')
     .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
-    .slice(0, 5)
+    .slice(0, 3)
     .map((e) => ({
       id: e.id,
       name: e.name,
