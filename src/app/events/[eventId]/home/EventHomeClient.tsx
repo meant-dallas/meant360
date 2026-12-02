@@ -15,8 +15,8 @@ import {
 } from 'react-icons/hi2';
 import { SOCIAL_PLATFORMS } from '@/lib/social-platforms';
 import EventBottomNav from '@/components/events/EventBottomNav';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { SponsorGroupList } from '@/components/events/EventSponsorsSection';
+import { EventDescription } from '@/components/events/EventDescription';
 
 interface SubEvent {
   id: string;
@@ -92,110 +92,10 @@ interface EventHomeClientProps {
   sponsors: { eventSponsors: PublicSponsor[]; generalSponsors: PublicSponsor[] };
 }
 
-// Prominence scales with tier instead of a uniform grid: Platinum gets a
-// full-width block in the brand accent, Gold gets named two-up tiles, and
-// everything else (Silver/Bronze/untiered) is a compact logo-only grid.
-const TIER_ORDER = ['Platinum', 'Gold', 'Silver', 'Bronze', ''] as const;
-const TIER_SIZE: Record<string, 'lg' | 'md' | 'sm'> = {
-  Platinum: 'lg', Gold: 'md', Silver: 'sm', Bronze: 'sm', '': 'sm',
-};
-
-function SponsorTierTile({ sponsor, size }: { sponsor: PublicSponsor; size: 'lg' | 'md' | 'sm' }) {
-  const Wrapper = sponsor.website ? 'a' : 'div';
-  const wrapperProps = sponsor.website
-    ? { href: sponsor.website, target: '_blank', rel: 'noopener noreferrer' }
-    : {};
-
-  if (size === 'lg') {
-    return (
-      <Wrapper {...wrapperProps} className="flex items-center gap-3 p-4 rounded-xl no-underline" style={{ backgroundColor: 'var(--btn-color)' }}>
-        <div className="w-10 h-10 rounded-lg bg-white/20 flex items-center justify-center overflow-hidden flex-shrink-0">
-          {sponsor.logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={sponsor.logoUrl} alt={sponsor.name} className="w-full h-full object-contain" />
-          ) : (
-            <span className="text-white font-bold text-sm">{sponsor.name.charAt(0)}</span>
-          )}
-        </div>
-        <p className="text-sm font-bold text-white truncate">{sponsor.name}</p>
-      </Wrapper>
-    );
-  }
-
-  if (size === 'md') {
-    return (
-      <Wrapper {...wrapperProps} className="flex items-center gap-2 p-3 rounded-xl border border-slate-200 bg-white no-underline min-w-0">
-        {sponsor.logoUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={sponsor.logoUrl} alt="" className="w-6 h-6 rounded object-contain flex-shrink-0" />
-        ) : null}
-        <p className="text-xs font-bold text-slate-900 truncate">{sponsor.name}</p>
-      </Wrapper>
-    );
-  }
-
-  return (
-    <Wrapper {...wrapperProps} className="aspect-[16/9] rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden no-underline">
-      {sponsor.logoUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={sponsor.logoUrl} alt={sponsor.name} className="w-full h-full object-contain p-1.5" />
-      ) : (
-        <span className="text-[10px] font-semibold text-slate-400">{sponsor.name.charAt(0)}</span>
-      )}
-    </Wrapper>
-  );
-}
-
-// Sponsors are already tier+amount sorted server-side; group by tier here
-// purely for layout (each tier gets its own size/grid), not re-sorting.
-function SponsorGroupList({ sponsors }: { sponsors: PublicSponsor[] }) {
-  return (
-    <div className="space-y-3">
-      {TIER_ORDER.map((tier) => {
-        const group = sponsors.filter((s) => (s.tier || '') === tier);
-        if (group.length === 0) return null;
-        const size = TIER_SIZE[tier];
-        return (
-          <div key={tier || 'untiered'}>
-            {tier && <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mb-2">{tier}</p>}
-            <div className={size === 'lg' ? 'space-y-2' : size === 'md' ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-4 gap-2'}>
-              {group.map((s) => <SponsorTierTile key={s.id} sponsor={s} size={size} />)}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-const descriptionMarkdownComponents = {
-  p: ({ children }: { children?: React.ReactNode }) => <p className="mb-2 last:mb-0">{children}</p>,
-  h1: ({ children }: { children?: React.ReactNode }) => <h3 className="text-sm font-semibold text-slate-800 mt-3 mb-1">{children}</h3>,
-  h2: ({ children }: { children?: React.ReactNode }) => <h3 className="text-sm font-semibold text-slate-800 mt-3 mb-1">{children}</h3>,
-  h3: ({ children }: { children?: React.ReactNode }) => <h3 className="text-sm font-semibold text-slate-800 mt-3 mb-1">{children}</h3>,
-  ul: ({ children }: { children?: React.ReactNode }) => <ul className="list-disc pl-5 mb-2 space-y-1">{children}</ul>,
-  ol: ({ children }: { children?: React.ReactNode }) => <ol className="list-decimal pl-5 mb-2 space-y-1">{children}</ol>,
-  a: ({ children, href }: { children?: React.ReactNode; href?: string }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer nofollow"
-      className="text-primary-600 underline break-words"
-      onClick={(e) => e.stopPropagation()}
-    >
-      {children}
-    </a>
-  ),
-  img: ({ src, alt }: { src?: string; alt?: string }) => (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img src={src} alt={alt ?? ''} className="max-w-full h-auto rounded-lg my-2" />
-  ),
-};
 
 export default function EventHomeClient({ event, socialLinks, sponsors }: EventHomeClientProps) {
   const router = useRouter();
   const eventId = event.id;
-  const [descExpanded, setDescExpanded] = useState(false);
   const [origin, setOrigin] = useState('');
   useEffect(() => { setOrigin(window.location.origin); }, []);
 
@@ -365,23 +265,7 @@ export default function EventHomeClient({ event, socialLinks, sponsors }: EventH
           {event.description && (
             <motion.div variants={itemVariants} className="bg-white rounded-xl p-5 border border-slate-200">
               <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">About This Event</p>
-              <div className="relative">
-                <div className={`text-sm text-slate-600 leading-relaxed overflow-hidden ${!descExpanded ? 'max-h-[340px]' : ''}`}>
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={descriptionMarkdownComponents}>
-                    {event.description}
-                  </ReactMarkdown>
-                </div>
-                {!descExpanded && (
-                  <div className="absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-white to-transparent" />
-                )}
-              </div>
-              <button
-                onClick={() => setDescExpanded(!descExpanded)}
-                className="text-xs font-medium transition-colors mt-2"
-                style={{ color: 'var(--btn-color)' }}
-              >
-                {descExpanded ? 'Show less' : 'Read more'}
-              </button>
+              <EventDescription description={event.description} />
             </motion.div>
           )}
 

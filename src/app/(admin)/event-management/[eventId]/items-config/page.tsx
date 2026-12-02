@@ -79,6 +79,11 @@ export default function ItemsEventConfigPage() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<EventForm>(emptyForm);
   const [catalog, setCatalog] = useState<ItemCatalog>({ ...DEFAULT_ITEM_CATALOG });
+  // Raw text buffer for the Highlight Tags input — kept separate from
+  // catalog.highlightTags (the parsed array) so a space typed mid-word isn't
+  // immediately stripped by the trim-and-rejoin that re-derives the input's
+  // displayed value from the array on every render.
+  const [highlightTagsText, setHighlightTagsText] = useState('');
   const [formConfig, setFormConfig] = useState<FormFieldConfig[]>([]);
   const [paymentConfig, setPaymentConfig] = useState<EventPaymentConfig>({ ...DEFAULT_EVENT_PAYMENT_CONFIG });
   // Event Categories are managed in Settings (also used for email "From"
@@ -115,6 +120,7 @@ export default function ItemsEventConfigPage() {
         setCatalog(loadedCatalog.items.length === 0
           ? { ...loadedCatalog, items: [defaultGeneralAttendanceItem()] }
           : loadedCatalog);
+        setHighlightTagsText((loadedCatalog.highlightTags || []).join(', '));
         setFormConfig(parseFormConfig(event.formConfig || ''));
       } else {
         toast.error('Event not found');
@@ -290,6 +296,48 @@ export default function ItemsEventConfigPage() {
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
               Use **bold**, *italic*, [link text](url) for formatting. Line breaks are preserved.
             </p>
+          </div>
+        </div>
+
+        <div className="card p-4 space-y-3">
+          <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">Event Details</h2>
+          <p className="text-xs text-gray-500 dark:text-gray-400">Display-only — shown on the public event home and identity-confirmation pages. Leave blank to hide.</p>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label">Venue <span className="text-xs font-normal text-gray-400">(optional)</span></label>
+              <input
+                type="text"
+                value={catalog.venue ?? ''}
+                onChange={(e) => setCatalog({ ...catalog, venue: e.target.value || undefined })}
+                className="input"
+                placeholder="e.g. Naveen Jindal School of Management"
+              />
+            </div>
+            <div>
+              <label className="label">Event Time <span className="text-xs font-normal text-gray-400">(optional)</span></label>
+              <input
+                type="text"
+                value={catalog.eventTime ?? ''}
+                onChange={(e) => setCatalog({ ...catalog, eventTime: e.target.value || undefined })}
+                className="input"
+                placeholder="e.g. 10:00 AM – 3:00 PM"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="label">Highlight Tags <span className="text-xs font-normal text-gray-400">(optional)</span></label>
+            <input
+              type="text"
+              value={highlightTagsText}
+              onChange={(e) => {
+                setHighlightTagsText(e.target.value);
+                const tags = e.target.value.split(',').map((t) => t.trim()).filter(Boolean);
+                setCatalog({ ...catalog, highlightTags: tags.length > 0 ? tags : undefined });
+              }}
+              className="input"
+              placeholder="e.g. 18th Annual, Family Friendly"
+            />
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Comma-separated — short badges shown near the event title.</p>
           </div>
         </div>
 

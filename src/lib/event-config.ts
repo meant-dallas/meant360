@@ -121,6 +121,7 @@ export function parseItemCatalog(json: string | null | undefined): ItemCatalog {
       siblingDiscount: parsed.siblingDiscount ?? DEFAULT_ITEM_CATALOG.siblingDiscount,
       multiEventDiscount: parsed.multiEventDiscount ?? DEFAULT_ITEM_CATALOG.multiEventDiscount,
       earlyBirdDiscount: parsed.earlyBirdDiscount ?? DEFAULT_ITEM_CATALOG.earlyBirdDiscount,
+      highlightTags: Array.isArray(parsed.highlightTags) ? parsed.highlightTags : undefined,
     };
   } catch {
     return { ...DEFAULT_ITEM_CATALOG };
@@ -132,7 +133,8 @@ export function serializeItemCatalog(catalog: ItemCatalog): string {
   const hasCustomSectionText = catalog.additionalInfoHeading !== DEFAULT_ITEM_CATALOG.additionalInfoHeading || !!catalog.additionalInfoSubheading;
   const hasTerminology = !!catalog.terminology && Object.values(catalog.terminology).some((v) => !!v);
   const hasGuestDomainRestriction = !!catalog.allowedGuestEmailDomains && catalog.allowedGuestEmailDomains.length > 0;
-  if (catalog.items.length === 0 && !catalog.maxAttendeesPerRegistration && catalog.allowGuests && catalog.registrantTypes.length === 0 && !hasDiscounts && !hasCustomSectionText && !hasTerminology && !hasGuestDomainRestriction && !catalog.activitySelectionRequired) return '';
+  const hasEventDetails = !!catalog.venue || !!catalog.eventTime || (!!catalog.highlightTags && catalog.highlightTags.length > 0);
+  if (catalog.items.length === 0 && !catalog.maxAttendeesPerRegistration && catalog.allowGuests && catalog.registrantTypes.length === 0 && !hasDiscounts && !hasCustomSectionText && !hasTerminology && !hasGuestDomainRestriction && !catalog.activitySelectionRequired && !hasEventDetails) return '';
   return JSON.stringify(catalog);
 }
 

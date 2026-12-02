@@ -308,6 +308,12 @@ export interface ItemCatalog extends DiscountRules {
   // Activities as an optional add-on, rather than the reason to register,
   // are unaffected. See assertActivitySelected in event-items.service.ts.
   activitySelectionRequired?: boolean;
+  // Display-only event details — surfaced on the public home/confirm pages
+  // (hero meta row, highlight tags). Freeform text, no structured date/time
+  // type: Event only stores a plain date, not a time-of-day.
+  venue?: string;
+  eventTime?: string;
+  highlightTags?: string[];
 }
 
 // End-user-facing nouns for the items registration model, admin-configurable
