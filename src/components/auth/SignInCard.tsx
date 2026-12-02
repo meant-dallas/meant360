@@ -5,6 +5,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { HiOutlineSparkles, HiOutlineBolt, HiOutlineLockClosed } from 'react-icons/hi2';
 import GoogleIcon from '@/components/ui/GoogleIcon';
+import OtpInput from '@/components/ui/OtpInput';
 
 interface SignInCardProps {
   heading: string;
@@ -53,7 +54,7 @@ export default function SignInCard({ heading, callbackUrl, oauthError }: SignInC
   };
 
   const verifyOtp = async () => {
-    if (!otp.trim()) return;
+    if (verifying || otp.trim().length !== 6) return;
     setVerifying(true);
     setEmailError('');
     const result = await signIn('email-otp', {
@@ -172,13 +173,13 @@ export default function SignInCard({ heading, callbackUrl, oauthError }: SignInC
             Code sent to <span className="text-slate-300">{email}</span>
           </p>
           <div>
-            <input
-              type="text"
+            <OtpInput
               value={otp}
-              onChange={(e) => { setOtp(e.target.value.replace(/\D/g, '').slice(0, 6)); setEmailError(''); }}
-              onKeyDown={(e) => e.key === 'Enter' && otp.length === 6 && verifyOtp()}
+              onChange={(v) => { setOtp(v); setEmailError(''); }}
+              onComplete={verifyOtp}
+              onEnter={verifyOtp}
+              disabled={verifying}
               placeholder="000000"
-              maxLength={6}
               className="w-full px-4 py-3.5 rounded-xl bg-white/5 border border-white/10 text-white text-center text-2xl tracking-[0.5em] font-mono placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"
               autoFocus
             />

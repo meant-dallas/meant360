@@ -4,6 +4,7 @@ import { useState } from 'react';
 import PublicLayout from '@/components/events/PublicLayout';
 import PaymentForm from '@/components/events/PaymentForm';
 import FieldError from '@/components/ui/FieldError';
+import OtpInput from '@/components/ui/OtpInput';
 import { HiOutlineCheckCircle, HiOutlineExclamationTriangle, HiCheck, HiOutlinePlus, HiOutlineTrash } from 'react-icons/hi2';
 import { calculateAge, formatPhone, stripPhone } from '@/lib/utils';
 
@@ -134,6 +135,7 @@ export default function MembershipApplyClient({ membershipTypes: serverMembershi
   }
 
   async function handleVerifyOtp() {
+    if (verifySending) return;
     if (!verifyCode.trim() || verifyCode.trim().length !== 6) {
       setVerifyError('Please enter the 6-digit code');
       return;
@@ -439,15 +441,15 @@ export default function MembershipApplyClient({ membershipTypes: serverMembershi
                 <p className="text-sm text-red-700 dark:text-red-300">{verifyError}</p>
               </div>
             )}
-            <input
-              type="text"
-              inputMode="numeric"
-              className="w-full px-3 py-3 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-center text-2xl font-bold tracking-[0.3em] focus:ring-2 focus:ring-primary-500 focus:border-transparent mb-4"
-              placeholder="000000"
-              maxLength={6}
+            <OtpInput
               value={verifyCode}
-              onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              onKeyDown={(e) => e.key === 'Enter' && handleVerifyOtp()}
+              onChange={setVerifyCode}
+              onComplete={handleVerifyOtp}
+              onEnter={handleVerifyOtp}
+              disabled={verifySending}
+              autoFocus
+              placeholder="000000"
+              className="w-full px-3 py-3 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-center text-2xl font-bold tracking-[0.3em] focus:ring-2 focus:ring-primary-500 focus:border-transparent mb-4"
             />
             <button
               onClick={handleVerifyOtp}
