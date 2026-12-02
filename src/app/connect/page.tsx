@@ -5,7 +5,7 @@ import { SOCIAL_PLATFORMS } from '@/lib/social-platforms';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Stay Connected | MEANT 360',
+  title: 'Stay Connected | MEANT',
   description: 'Follow MEANT on social media',
 };
 

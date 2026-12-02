@@ -5,7 +5,7 @@ import MembershipApplyClient from './MembershipApplyClient';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Apply for Membership | MEANT 360',
+  title: 'Apply for Membership | MEANT',
   description: 'Apply for membership in the Malayalee Engineers\' Association of North Texas',
 };
 

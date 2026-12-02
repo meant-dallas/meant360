@@ -16,9 +16,9 @@ interface PageProps {
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   try {
     const itemsDetail = await getItemsEventPublicDetail(params.eventId);
-    return { title: `${itemsDetail.event.name} - Event Portal | MEANT 360` };
+    return { title: `${itemsDetail.event.name} - Event Portal | MEANT` };
   } catch {
-    return { title: 'Event Portal | MEANT 360' };
+    return { title: 'Event Portal | MEANT' };
   }
 }
 

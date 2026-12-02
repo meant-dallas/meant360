@@ -85,7 +85,7 @@ export default function PublicLayout({ eventName, logoUrl, bgColor, homeUrl, max
                 className="w-10 h-10 rounded-lg object-cover flex-shrink-0 border border-slate-100"
               />
               <div className="min-w-0">
-                <p className="text-xs uppercase tracking-widest font-bold" style={{ color: accent.btnColor }}>MEANT360</p>
+                <p className="text-xs uppercase tracking-widest font-bold" style={{ color: accent.btnColor }}>MEANT</p>
                 <h1 className="text-base font-bold text-slate-900 leading-tight truncate">
                   {eventName || 'Event'}
                 </h1>

@@ -232,7 +232,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
               <p className="text-slate-500 text-[15px] leading-relaxed mb-6">
                 Sign in securely to access your MEANT event registrations and participant details.
               </p>
-              <GoogleSignInChooser eventId={eventId} mode="checkin">
+              <GoogleSignInChooser eventId={eventId} mode="event-portal">
                 <div>
                   <label className="block text-xs font-extrabold tracking-wide text-slate-900 mb-2">EMAIL ADDRESS</label>
                   <input
@@ -383,7 +383,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
           <div className="flex items-center gap-2.5">
             <img src={event.categoryLogoUrl || '/logo.png'} alt="" className="w-9 h-9 rounded-lg object-cover border border-slate-100" />
             <div>
-              <p className="font-extrabold tracking-wide text-slate-900 text-sm leading-none">MEANT360</p>
+              <p className="font-extrabold tracking-wide text-slate-900 text-sm leading-none">MEANT</p>
               <p className="text-[10px] text-slate-400 font-semibold mt-0.5">MY EVENT PASS</p>
             </div>
           </div>
@@ -466,7 +466,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                 <div className="relative z-10 hidden md:flex flex-col items-center gap-4">
                   {chip}
                   <div className="bg-white text-slate-900 rounded-2xl p-4 w-44 shadow-xl rotate-3">
-                    <p className="text-[9px] font-black tracking-wide text-slate-400">MEANT360 &middot; EVENT PASS</p>
+                    <p className="text-[9px] font-black tracking-wide text-slate-400">MEANT &middot; EVENT PASS</p>
                     <p className="text-base font-black leading-tight mt-2.5">{event.name}</p>
                     <p className="text-[10px] text-slate-400 mt-2.5 pt-2.5 border-t border-dashed border-slate-200">{formatDateShort(event.date).toUpperCase()}</p>
                   </div>
