@@ -403,7 +403,7 @@ export default function SettingsPage() {
               onChange={(e) => setSelectedYear(parseInt(e.target.value))}
               className="select w-32"
             >
-              {Array.from({ length: 5 }, (_, i) => new Date().getFullYear() - i).map((y) => (
+              {Array.from({ length: 6 }, (_, i) => new Date().getFullYear() + 1 - i).map((y) => (
                 <option key={y} value={y}>{y}</option>
               ))}
             </select>
