@@ -1,7 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useSession, signOut } from 'next-auth/react';
+import toast from 'react-hot-toast';
 import { formatCurrency, parseLocalDate, fetchWithTimeout } from '@/lib/utils';
 import { capturePaymentFlowError, addPaymentFlowBreadcrumb } from '@/lib/payment-observability';
 import { useGoogleFallbackEmail } from '@/hooks/useGoogleFallbackEmail';
@@ -12,7 +15,6 @@ import GoogleSignInChooser from '@/components/events/GoogleSignInChooser';
 import PriceDisplay from '@/components/events/PriceDisplay';
 import ItemsSelectionSummary, { type SelectionSummaryRow } from '@/components/events/ItemsSelectionSummary';
 import AttendanceRoleToggle from '@/components/events/AttendanceRoleToggle';
-import EventBottomNav from '@/components/events/EventBottomNav';
 import FieldError from '@/components/ui/FieldError';
 import { validateNameRequired, validatePhone, validateAge } from '@/lib/validation';
 import { calculateItemsPrice, itemLabelWithQuantity, collectGeneralAttendanceWaivedNames, countUnwaivedRosterNames } from '@/lib/pricing';
@@ -136,6 +138,7 @@ export default function ItemsRegisterClient({
   membershipTypes,
 }: ItemsRegisterClientProps) {
   const { data: session } = useSession();
+  const router = useRouter();
   const [step, setStep] = useState<Step>('identify');
 
   // --- Identity (OTP) ---
@@ -150,11 +153,15 @@ export default function ItemsRegisterClient({
   const [familyMembers, setFamilyMembers] = useState<{ name: string; age: string }[]>([]);
   const [existingRegistration, setExistingRegistration] = useState<ExistingRegistration | null>(null);
   const sessionResumeTried = useRef(false);
+  // Deep link from the event portal's "Cancel Registration" action card —
+  // skips the intermediate already_registered screen and drops straight
+  // into the cancel confirmation.
+  const searchParams = useSearchParams();
+  const wantsCancelDeepLink = searchParams.get('action') === 'cancel';
 
   // --- Self-service edit/cancel of an existing registration ---
   const [isModifying, setIsModifying] = useState(false);
   const [originalPaidAmount, setOriginalPaidAmount] = useState(0);
-  const [isUpdateSuccess, setIsUpdateSuccess] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
   const [cancelRefundMessage, setCancelRefundMessage] = useState('');
@@ -175,7 +182,7 @@ export default function ItemsRegisterClient({
     if (data.existingRegistration && data.existingRegistration.registrationStatus !== 'cancelled') {
       setExistingRegistration(data.existingRegistration);
       if (data.memberName) setContactName(data.memberName);
-      setStep('already_registered');
+      setStep(wantsCancelDeepLink && event.selfServiceCancelEnabled ? 'cancel_confirm' : 'already_registered');
       return;
     }
     if (!data.allowGuests && !data.isMember) {
@@ -362,7 +369,6 @@ export default function ItemsRegisterClient({
   const [itemsError, setItemsError] = useState('');
 
   const [submitError, setSubmitError] = useState('');
-  const [successData, setSuccessData] = useState<{ totalPrice: string; registrationStatus: string; paymentMethod: string } | null>(null);
 
   const priceFor = (item: ItemWithCapacity) => (isMember ? item.memberPrice : item.guestPrice);
 
@@ -500,28 +506,6 @@ export default function ItemsRegisterClient({
     [lineItems, activityLineItems, discountRules, isMember],
   );
   const total = priceBreakdown.total;
-
-  // Full recap of what was just selected/entered — shown on the success
-  // screen so the registrant can confirm what they submitted, mirroring the
-  // same item/entry/participant detail the confirmation email includes.
-  const summaryRows: SelectionSummaryRow[] = useMemo(() => [
-    ...lineItems.map(({ item, quantity, price }) => ({ label: itemLabelWithQuantity(item.name, quantity, item.pricingMode), amount: price })),
-    ...activityLineItems.map(({ item, entry, entryType, price }) => {
-      const filled = entry.participants.filter((p) => p.name.trim());
-      const participants = filled.map((p) => {
-        // Skip the first field — it doubles as this participant's name
-        // (see ActivityEntryDraft), so restating it as "Name: X" alongside
-        // the name itself would be redundant.
-        const answers = (entryType.participantFields || []).slice(1)
-          .map((f) => (p.fieldValues[f.id] ? `${f.label}: ${p.fieldValues[f.id]}` : null))
-          .filter((a): a is string => Boolean(a));
-        return answers.length > 0 ? `${p.name} (${answers.join(', ')})` : p.name;
-      });
-      return { label: `${item.name} (${entryType.label})`, amount: price, participants };
-    }),
-  ], [lineItems, activityLineItems]);
-  const summaryRoster = participants.filter((p) => p.name.trim()).map((p) => (p.age ? `${p.name} (${p.age})` : p.name));
-  const summaryAdditionalInfo = formConfig.filter((f) => regFieldValues[f.id]).map((f) => ({ label: f.label, value: regFieldValues[f.id] }));
 
   const toggleFlatItem = (item: ItemWithCapacity, checked: boolean) => {
     setQuantities((q) => ({ ...q, [item.id]: checked ? 1 : 0 }));
@@ -894,8 +878,16 @@ export default function ItemsRegisterClient({
         return;
       }
       addPaymentFlowBreadcrumb('items registration save succeeded', { eventId, transactionId: payment.transactionId });
-      setSuccessData({ totalPrice: json.data.totalPrice, registrationStatus: json.data.registrationStatus, paymentMethod: json.data.paymentMethod });
-      setStep('success');
+      toast.success(
+        json.data.registrationStatus === 'waitlist'
+          ? "You're on the waitlist"
+          : json.data.paymentMethod === 'zelle'
+            ? 'Registered — your Zelle payment will be verified shortly'
+            : 'Registered!',
+      );
+      // The dashboard (not this page) is where a registrant actually views
+      // their details afterward — participants, items, payment status.
+      router.push(`/events/${eventId}/event-portal`);
     } catch (err) {
       if (isPaid) {
         capturePaymentFlowError(err, {
@@ -946,13 +938,8 @@ export default function ItemsRegisterClient({
         return;
       }
       addPaymentFlowBreadcrumb('items registration update succeeded', { eventId, transactionId: payment.transactionId });
-      setIsUpdateSuccess(true);
-      setSuccessData({
-        totalPrice: json.data.registration.totalPrice,
-        registrationStatus: json.data.registration.registrationStatus,
-        paymentMethod: json.data.registration.paymentMethod,
-      });
-      setStep('success');
+      toast.success('Registration updated');
+      router.push(`/events/${eventId}/event-portal`);
     } catch (err) {
       if (isPaid) {
         capturePaymentFlowError(err, {
@@ -1296,7 +1283,7 @@ export default function ItemsRegisterClient({
 
   return (
     <PublicLayout eventName={event.name} logoUrl={event.categoryLogoUrl} bgColor={event.categoryBgColor} maxWidth="lg" variant="ticket">
-      <div className="pb-40">
+      <div className="pb-6">
       {['identify', 'sign_in_required', 'otp_verify', 'items', 'details', 'payment'].includes(step) && (() => {
         const stageIndex = ['identify', 'sign_in_required', 'otp_verify'].includes(step) ? 0 : ['items', 'details'].includes(step) ? 1 : 2;
         return (
@@ -1330,18 +1317,21 @@ export default function ItemsRegisterClient({
           )}
           <div className="text-center">
             <HiOutlineShieldCheck className="w-8 h-8 text-primary-600 mx-auto mb-2" />
-            <h2 className="text-sm font-semibold text-slate-900">Verify Your Email</h2>
+            <h2 className="text-sm font-semibold text-slate-900">Confirm your identity</h2>
             <p className="text-xs text-slate-500 mt-1">
-              {allowGuests ? "We'll send a code to confirm your email before you register." : 'This event is open to verified members only — enter your email to check.'}
+              {allowGuests ? 'Sign in securely to register for this event.' : 'This event is open to verified members only — sign in to check.'}
             </p>
           </div>
-          <GoogleSignInChooser eventId={eventId} mode="register" />
-          <div>
-            <label className="label">Email</label>
-            <input type="email" value={identifyEmail} onChange={(e) => setIdentifyEmail(e.target.value)} className="input" placeholder="you@example.com" onKeyDown={(e) => { if (e.key === 'Enter') handleSendCode(); }} />
-          </div>
-          {otpError && <p className="text-sm text-red-600">{otpError}</p>}
-          <button onClick={handleSendCode} disabled={otpSending} className="btn-primary w-full">{otpSending ? 'Sending…' : 'Send Code'}</button>
+          <GoogleSignInChooser eventId={eventId} mode="register">
+            <div className="space-y-4">
+              <div>
+                <label className="label">Email</label>
+                <input type="email" value={identifyEmail} onChange={(e) => setIdentifyEmail(e.target.value)} className="input" placeholder="you@example.com" onKeyDown={(e) => { if (e.key === 'Enter') handleSendCode(); }} />
+              </div>
+              {otpError && <p className="text-sm text-red-600">{otpError}</p>}
+              <button onClick={handleSendCode} disabled={otpSending} className="btn-primary w-full">{otpSending ? 'Sending…' : 'Send Code'}</button>
+            </div>
+          </GoogleSignInChooser>
         </div>
       )}
 
@@ -1710,7 +1700,11 @@ export default function ItemsRegisterClient({
 
           {showOrderSummary && <PriceDisplay breakdown={priceBreakdownWithRenewal} />}
 
-          <div className="fixed bottom-16 left-0 right-0 max-w-lg mx-auto bg-slate-900 rounded-t-xl p-4 z-20">
+          {/* In normal document flow, not a fixed/floating bar — a fixed
+              bottom-0 CTA can end up unreachable on real mobile browsers
+              once the on-screen keyboard opens (iOS Safari in particular),
+              which blocks submitting the form entirely. */}
+          <div className="bg-slate-900 rounded-xl p-4">
             <div className="flex items-center justify-between gap-4">
               {displayTotal > 0 && <span className="text-base font-bold text-white font-mono tabular-nums">{formatCurrency(displayTotal)}</span>}
               <button
@@ -1808,7 +1802,9 @@ export default function ItemsRegisterClient({
           {detailsError && <p className="text-sm text-red-600">{detailsError}</p>}
           {showOrderSummary && <PriceDisplay breakdown={priceBreakdownWithRenewal} />}
 
-          <div className="fixed bottom-16 left-0 right-0 max-w-lg mx-auto bg-slate-900 rounded-t-xl p-4 z-20">
+          {/* In normal document flow, not a fixed/floating bar — see the
+              items step's identical note above. */}
+          <div className="bg-slate-900 rounded-xl p-4">
             <div className="flex items-center justify-between gap-4">
               {displayTotal > 0 && <span className="text-base font-bold text-white font-mono tabular-nums">{formatCurrency(displayTotal)}</span>}
               <button
@@ -1864,83 +1860,10 @@ export default function ItemsRegisterClient({
         </div>
       )}
 
-      {step === 'success' && successData && (
-        <>
-          <div className="bg-white rounded-xl p-6 border border-slate-200 text-center">
-            <div className="w-12 h-12 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-3">
-              <HiOutlineCheckCircle className="w-7 h-7 text-green-600" />
-            </div>
-            <p className="text-sm font-medium text-slate-900">
-              {successData.registrationStatus === 'waitlist' ? "You're on the waitlist" : isUpdateSuccess ? 'Registration updated!' : 'All set!'}
-            </p>
-            {(successData.paymentMethod === 'zelle' || parseFloat(successData.totalPrice) > 0 || renewalAmount > 0) && (
-              <p className="text-sm text-slate-500 mt-1 font-mono tabular-nums">
-                {successData.paymentMethod === 'zelle' ? 'Your Zelle payment will be verified shortly.' : `Total: ${formatCurrency(parseFloat(successData.totalPrice) + renewalAmount)}`}
-              </p>
-            )}
-            {renewalAmount > 0 && (
-              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-3 inline-block">
-                Includes {formatCurrency(renewalAmount)} membership renewal ({selectedMembershipType?.name}) — confirmed
-              </p>
-            )}
-          </div>
-
-          {(summaryRows.length > 0 || summaryRoster.length > 0 || renewalAmount > 0) && (
-            <div className="mt-4">
-              <h2 className="text-xs font-semibold text-slate-500 uppercase tracking-wider px-1 mb-2">What You Submitted</h2>
-              <ItemsSelectionSummary
-                rows={renewalAmount > 0 ? [...summaryRows, { label: `Membership Renewal (${selectedMembershipType?.name})`, amount: renewalAmount }] : summaryRows}
-                generalAttendanceRoster={summaryRoster}
-                additionalInfo={summaryAdditionalInfo}
-              />
-            </div>
-          )}
-
-          {upcomingEvents && upcomingEvents.length > 0 && (
-            <div className="mt-4">
-              <h2 className="text-xs font-semibold text-slate-500 uppercase tracking-wider px-1 mb-2">While you&apos;re here</h2>
-              <div className="flex gap-3 overflow-x-auto pb-1">
-                {upcomingEvents.map((ue, i) => {
-                  const daysAway = Math.round((parseLocalDate(ue.date).getTime() - Date.now()) / 86400000);
-                  return (
-                    <a
-                      key={ue.id}
-                      href={`/events/${ue.id}/home`}
-                      className="flex-none w-36 bg-white rounded-xl border border-slate-200 overflow-hidden no-underline"
-                    >
-                      <div className="h-14 bg-slate-800 relative flex items-center justify-center">
-                        <img src={ue.categoryLogoUrl || '/logo.png'} alt="" className="w-8 h-8 rounded-md object-cover" />
-                        {i === 0 && (
-                          <span className="absolute top-1.5 left-1.5 text-[10px] font-bold uppercase tracking-wide bg-[var(--btn-color)] text-white px-1.5 py-0.5 rounded">Next</span>
-                        )}
-                      </div>
-                      <div className="p-2.5">
-                        <p className="text-xs font-semibold text-slate-900 truncate">{ue.name}</p>
-                        <p className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
-                          {parseLocalDate(ue.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                          {daysAway >= 0 && ` · ${daysAway === 0 ? 'today' : `in ${daysAway}d`}`}
-                        </p>
-                      </div>
-                    </a>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </>
-      )}
-
       {submitError && (step === 'items' || step === 'details') && (
         <p className="text-sm text-red-600 mt-3">{submitError}</p>
       )}
       </div>
-      <EventBottomNav
-        eventId={eventId}
-        active="register"
-        eventDate={event.date}
-        registerLabel={terminology.registerCta}
-        checkinLabel={terminology.checkinCta}
-      />
     </PublicLayout>
   );
 }

@@ -113,11 +113,13 @@ export function classifyLineItem(
 export interface CategorySummary {
   totalIncome: number;
   totalExpenses: number;
+  totalRefunds: number;
   totalFees: number;
   totalGross: number;
   netIncome: number;
   incomeByCategory: Record<string, number>;
   expenseByCategory: Record<string, number>;
+  refundsByCategory: Record<string, number>;
   uncategorizedCount: number;
 }
 
@@ -140,10 +142,12 @@ export function summarizeByCategory(
 ): CategorySummary {
   let totalIncome = 0;
   let totalExpenses = 0;
+  let totalRefunds = 0;
   let totalFees = 0;
   let totalGross = 0;
   const incomeByCategory: Record<string, number> = {};
   const expenseByCategory: Record<string, number> = {};
+  const refundsByCategory: Record<string, number> = {};
   let uncategorizedCount = 0;
 
   const applyLineItem = (
@@ -156,11 +160,11 @@ export function summarizeByCategory(
     const catName = categoryName ?? 'Uncategorized';
     if (isExcludedBucket(bucket)) return;
     if (bucket === 'refund') {
-      // A refund reverses income that was already counted (e.g. a
-      // cancelled registration) — it belongs in the Income breakdown as a
-      // negative line, not as a new Expense.
-      totalIncome -= magnitude;
-      incomeByCategory[catName] = (incomeByCategory[catName] ?? 0) - magnitude;
+      // A refund is money paid back out — outgoing, but neither income nor
+      // an expense. Its own bucket keeps Income (gross collected) and
+      // Expenses (real costs) both clean; netIncome subtracts it directly.
+      totalRefunds += magnitude;
+      refundsByCategory[catName] = (refundsByCategory[catName] ?? 0) + magnitude;
     } else if (bucket === 'income') {
       totalIncome += magnitude;
       incomeByCategory[catName] = (incomeByCategory[catName] ?? 0) + magnitude;
@@ -194,11 +198,13 @@ export function summarizeByCategory(
   return {
     totalIncome,
     totalExpenses,
+    totalRefunds,
     totalFees,
     totalGross,
-    netIncome: totalIncome - totalExpenses,
+    netIncome: totalIncome - totalExpenses - totalRefunds,
     incomeByCategory,
     expenseByCategory,
+    refundsByCategory,
     uncategorizedCount,
   };
 }

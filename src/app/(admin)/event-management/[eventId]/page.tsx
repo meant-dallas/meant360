@@ -66,6 +66,7 @@ interface EventStats {
   participants: ParticipantRecord[];
   totalIncome: number;
   totalExpenses: number;
+  totalRefunds: number;
   netBalance: number;
   ledgerEntries: Record<string, string>[];
 }
@@ -435,7 +436,6 @@ function LegacyEventDashboard() {
   // still carries paymentStatus 'paid' since that field tracks history, not current standing.
   const paidParticipants = stats.participants.filter((p) => p.paymentStatus === 'paid' && p.registrationStatus !== 'cancelled');
   const unpaidParticipants = stats.participants.filter((p) => p.paymentStatus !== 'paid' && p.registrationStatus !== 'cancelled' && parseFloat(p.totalPrice || '0') > 0);
-  const totalRevenue = paidParticipants.reduce((sum, p) => sum + parseFloat(p.totalPrice || '0'), 0);
   const totalUnpaid = unpaidParticipants.reduce((sum, p) => sum + parseFloat(p.totalPrice || '0'), 0);
   const paidCount = paidParticipants.length;
 
@@ -1109,12 +1109,12 @@ function LegacyEventDashboard() {
               View full financial breakdown &rarr;
             </Link>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
             <StatCard
-              title="Total Income"
+              title="Gross Income"
               value={formatCurrency(stats.totalIncome)}
               icon={<HiOutlineBanknotes className="w-5 h-5" />}
-              tooltip="All income tagged to this event: registrations, sponsorships, and manual entries"
+              tooltip="Before refunds: all income tagged to this event — registrations, sponsorships, and manual entries. Refunds shown separately"
               trend={stats.totalIncome > 0 ? 'up' : undefined}
             />
             <StatCard
@@ -1125,21 +1125,22 @@ function LegacyEventDashboard() {
               trend={stats.totalExpenses > 0 ? 'down' : undefined}
             />
             <StatCard
-              title="Net"
-              value={formatCurrency(stats.netBalance)}
+              title="Refunds"
+              value={formatCurrency(stats.totalRefunds)}
               icon={<HiOutlineBanknotes className="w-5 h-5" />}
-              tooltip="Total income minus expenses"
+              tooltip="Money paid back out — not an expense, but subtracted from Net Income"
+              trend={stats.totalRefunds > 0 ? 'down' : undefined}
+            />
+            <StatCard
+              title="Net Income"
+              value={formatCurrency(stats.netBalance)}
+              subtitle="Gross Income − Refunds − Expenses"
+              icon={<HiOutlineBanknotes className="w-5 h-5" />}
+              tooltip="Gross Income minus Expenses and Refunds"
               trend={stats.netBalance >= 0 ? 'up' : 'down'}
             />
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <StatCard
-              title="Registration Revenue"
-              value={formatCurrency(totalRevenue)}
-              icon={<HiOutlineBanknotes className="w-5 h-5" />}
-              tooltip="Revenue collected specifically from paid participant registrations"
-              trend={totalRevenue > 0 ? 'up' : undefined}
-            />
+          <div className="grid grid-cols-2 gap-4">
             <StatCard
               title="Unpaid"
               value={formatCurrency(totalUnpaid)}

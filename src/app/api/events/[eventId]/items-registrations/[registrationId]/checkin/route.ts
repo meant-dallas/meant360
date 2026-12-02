@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { jsonResponse, errorResponse, validateBody, isRegistrationOwnerOrStaff } from '@/lib/api-helpers';
+import { jsonResponse, errorResponse, validateBody, isRegistrationOwnerOrStaff, getSessionRole } from '@/lib/api-helpers';
 import { itemsCheckinSchema } from '@/types/schemas';
 import { checkinItemsParticipant, MembershipRenewalRequiredError } from '@/services/event-items.service';
 import { eventItemRegistrationRepository } from '@/repositories';
@@ -25,7 +25,17 @@ export async function POST(
     const authorized = await isRegistrationOwnerOrStaff(request, params.eventId, registration.contactEmail);
     if (!authorized) return errorResponse('Please verify your email before checking in', 401);
 
-    const record = await checkinItemsParticipant(params.registrationId, validated.participantId, { membershipRenewal: validated.membershipRenewal });
+    // Staff checking someone in from the admin dashboard can already see the
+    // membership/payment status themselves — don't force a lapsed member
+    // through the self-service renewal flow just to be checked in by an
+    // admin who's already decided to let them in.
+    const { role } = await getSessionRole();
+    const isAdminOrCommittee = role === 'admin' || role === 'committee';
+
+    const record = await checkinItemsParticipant(params.registrationId, validated.participantId, {
+      membershipRenewal: validated.membershipRenewal,
+      skipMembershipCheck: isAdminOrCommittee,
+    });
     return jsonResponse(record);
   } catch (error) {
     if (error instanceof NotFoundError) return errorResponse(error.message, 404);
