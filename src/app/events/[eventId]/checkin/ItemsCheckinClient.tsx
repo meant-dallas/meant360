@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { formatDate, formatCurrency, fetchWithTimeout, parseAmount } from '@/lib/utils';
+import { formatDate, formatCurrency, fetchWithTimeout, parseAmount, todayCST } from '@/lib/utils';
 import { capturePaymentFlowError, addPaymentFlowBreadcrumb } from '@/lib/payment-observability';
 import { useGoogleFallbackEmail } from '@/hooks/useGoogleFallbackEmail';
 import PublicLayout from '@/components/events/PublicLayout';
@@ -480,7 +480,10 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
     });
   };
 
+  const checkinAllowedToday = !event.date || event.date === todayCST();
+
   const handleCompleteCheckin = async () => {
+    if (!checkinAllowedToday) return;
     if (!registration || selectedForCheckin.size === 0) return;
     if (requiresRenewalNow) { setRenewalReturnStep('checkin'); setStep('renewal_required'); return; }
     if (registrationOutstandingBalance > 0) { setStep('registration_payment'); return; }
@@ -1354,14 +1357,16 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
           <div className="px-4 py-3 border-t border-slate-100">
             <button
               onClick={handleCompleteCheckin}
-              disabled={completingCheckin || selectedForCheckin.size === 0}
+              disabled={!checkinAllowedToday || completingCheckin || selectedForCheckin.size === 0}
               className="btn-primary w-full disabled:opacity-50"
             >
-              {completingCheckin
-                ? 'Checking in…'
-                : (requiresRenewalNow || registrationOutstandingBalance > 0)
-                  ? 'Continue to Payment'
-                  : `Complete Check-In (${selectedForCheckin.size})`}
+              {!checkinAllowedToday
+                ? `Check-in opens ${formatDate(event.date)}`
+                : completingCheckin
+                  ? 'Checking in…'
+                  : (requiresRenewalNow || registrationOutstandingBalance > 0)
+                    ? 'Continue to Payment'
+                    : `Complete Check-In (${selectedForCheckin.size})`}
             </button>
           </div>
         </div>
