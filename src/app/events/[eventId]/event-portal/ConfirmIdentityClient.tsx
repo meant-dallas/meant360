@@ -232,7 +232,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
               <p className="text-slate-500 text-[15px] leading-relaxed mb-6">
                 Sign in securely to access your MEANT event registrations and participant details.
               </p>
-              <GoogleSignInChooser eventId={eventId} mode="checkin">
+              <GoogleSignInChooser eventId={eventId} mode="event-portal">
                 <div>
                   <label className="block text-xs font-extrabold tracking-wide text-slate-900 mb-2">EMAIL ADDRESS</label>
                   <input
