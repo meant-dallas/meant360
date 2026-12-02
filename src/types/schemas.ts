@@ -655,6 +655,12 @@ export const settingsUpdateSchema = z.object({
   settings: z.record(z.string(), z.string()),
 });
 
+// --- Membership Rollover ---
+
+export const membershipRolloverSchema = z.object({
+  year: z.number().int().min(2000).max(2100),
+});
+
 // --- Feedback ---
 
 export const feedbackSubmitSchema = z.object({
