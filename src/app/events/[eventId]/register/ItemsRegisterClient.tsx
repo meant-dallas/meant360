@@ -16,6 +16,7 @@ import PriceDisplay from '@/components/events/PriceDisplay';
 import ItemsSelectionSummary, { type SelectionSummaryRow } from '@/components/events/ItemsSelectionSummary';
 import AttendanceRoleToggle from '@/components/events/AttendanceRoleToggle';
 import FieldError from '@/components/ui/FieldError';
+import OtpInput from '@/components/ui/OtpInput';
 import { validateNameRequired, validatePhone, validateAge } from '@/lib/validation';
 import { calculateItemsPrice, itemLabelWithQuantity, collectGeneralAttendanceWaivedNames, countUnwaivedRosterNames } from '@/lib/pricing';
 import { describeRefundOutcome, combineRefundOutcomes } from '@/lib/refund-outcome';
@@ -569,6 +570,7 @@ export default function ItemsRegisterClient({
   };
 
   const handleVerifyCode = async () => {
+    if (otpVerifying) return;
     setOtpError('');
     if (otpCode.trim().length !== 6) { setOtpError('Enter the 6-digit code.'); return; }
     setOtpVerifying(true);
@@ -1346,15 +1348,15 @@ export default function ItemsRegisterClient({
               <p className="text-xs text-amber-800">We couldn&apos;t match your Google account to a member on file. Please enter the OTP code received to proceed as a guest.</p>
             </div>
           )}
-          <input
-            type="text"
-            inputMode="numeric"
-            maxLength={6}
+          <OtpInput
             value={otpCode}
-            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            onChange={setOtpCode}
+            onComplete={handleVerifyCode}
+            onEnter={handleVerifyCode}
+            disabled={otpVerifying}
+            autoFocus
             placeholder="000000"
             className="w-full text-center text-2xl font-bold tracking-widest input"
-            onKeyDown={(e) => { if (e.key === 'Enter') handleVerifyCode(); }}
           />
           {otpError && <p className="text-sm text-red-600 dark:text-red-400 text-center">{otpError}</p>}
           <button onClick={handleVerifyCode} disabled={otpVerifying || otpCode.length !== 6} className="btn-primary w-full">{otpVerifying ? 'Verifying…' : 'Verify'}</button>

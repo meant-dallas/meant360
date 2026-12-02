@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState } from 'react';
 import type { OTPVerifiedProfile } from '@/types/event-registration';
 import { sendCheckinOTP, verifyCheckinOTP } from '@/lib/event-registration-api';
+import OtpInput from '@/components/ui/OtpInput';
 
 interface OTPStepProps {
   email: string;
@@ -18,11 +19,11 @@ export default function OTPStep({ email, eventId, purpose, onVerified, onBack }:
   const [verifying, setVerifying] = useState(false);
   const [resending, setResending] = useState(false);
   const [resendSuccess, setResendSuccess] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const purposeLabel = purpose === 'checkin' ? 'check in' : purpose === 'cancel' ? 'cancel your registration' : 'register';
 
   const handleVerify = async () => {
+    if (verifying) return;
     if (code.trim().length !== 6) {
       setError('Please enter the 6-digit code.');
       return;
@@ -71,18 +72,15 @@ export default function OTPStep({ email, eventId, purpose, onVerified, onBack }:
       </div>
 
       <div className="flex flex-col items-center gap-3">
-        <input
-          ref={inputRef}
-          type="text"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          autoComplete="one-time-code"
-          maxLength={6}
+        <OtpInput
           value={code}
-          onChange={(e) => handleCodeChange(e.target.value)}
+          onChange={handleCodeChange}
+          onComplete={handleVerify}
+          onEnter={handleVerify}
+          disabled={verifying}
+          autoFocus
           placeholder="000000"
-          className="w-48 text-center text-3xl font-bold tracking-widest border-2 border-gray-200 rounded-xl px-4 py-3 focus:outline-none focus:border-[var(--btn-color)] focus:ring-2 focus:ring-[var(--btn-ring)]"
-          onKeyDown={(e) => { if (e.key === 'Enter') handleVerify(); }}
+          className="w-48 text-center text-3xl font-bold tracking-widest border-2 border-gray-200 rounded-xl px-4 py-3 bg-white text-gray-900 focus:outline-none focus:border-[var(--btn-color)] focus:ring-2 focus:ring-[var(--btn-ring)]"
         />
 
         {error && (
