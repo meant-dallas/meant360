@@ -422,6 +422,12 @@ export const itemsWalkInRegistrationSchema = z.object({
   // General Attendance roster above — same shape the full register flow
   // submits. See ItemSelectionInput/createWalkInRegistration.
   itemSelections: z.array(itemSelectionInputSchema).default([]),
+  // Answers to the General Attendance item's own custom fields (e.g. "How
+  // did you hear about this event?") — asked once for the whole walk-in,
+  // same as the full register flow's GA tile. Separate from itemSelections
+  // since the GA row's quantity is always server-derived from participants,
+  // not client-supplied, for this flow.
+  gaCustomFieldResponses: z.record(z.string(), z.any()).optional(),
   paymentStatus: z.string().default(''),
   paymentMethod: z.string().default(''),
   transactionId: z.string().default(''),

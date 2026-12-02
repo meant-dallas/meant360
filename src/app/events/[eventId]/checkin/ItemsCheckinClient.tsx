@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { formatDate, formatCurrency, fetchWithTimeout, parseAmount } from '@/lib/utils';
 import { capturePaymentFlowError, addPaymentFlowBreadcrumb } from '@/lib/payment-observability';
 import { useGoogleFallbackEmail } from '@/hooks/useGoogleFallbackEmail';
 import PublicLayout from '@/components/events/PublicLayout';
-import EventBottomNav from '@/components/events/EventBottomNav';
 import AttendanceRoleToggle from '@/components/events/AttendanceRoleToggle';
+import { StatusBadge, initials } from '@/components/events/StatusBadge';
 import GoogleSignInChooser from '@/components/events/GoogleSignInChooser';
 import PaymentForm from '@/components/events/PaymentForm';
 import DynamicFormRenderer, { validateDynamicFields } from '@/components/events/DynamicFormRenderer';
@@ -16,7 +17,7 @@ import { validateName, validateAge, validateNameRequired } from '@/lib/validatio
 import { calculateItemsPrice, collectGeneralAttendanceWaivedNames, countUnwaivedRosterNames, type ItemPriceInput } from '@/lib/pricing';
 import toast from 'react-hot-toast';
 import type { ItemsTerminology, ItemConfig, EntryTypeConfig, DiscountRules, EventPaymentConfig, MembershipTypeConfig } from '@/types';
-import { HiOutlineCheckCircle, HiOutlineShieldCheck, HiOutlinePlus, HiOutlineTrash, HiOutlineExclamationTriangle } from 'react-icons/hi2';
+import { HiOutlineCheckCircle, HiOutlineShieldCheck, HiOutlinePlus, HiOutlineTrash, HiOutlineExclamationTriangle, HiOutlineCheck } from 'react-icons/hi2';
 
 interface EntryTypeWithCapacity extends EntryTypeConfig {
   remainingCapacity: number | null;
@@ -50,6 +51,13 @@ interface Participant {
   isParticipant?: string;
 }
 
+interface ItemSelection {
+  itemName: string;
+  quantity: string;
+  priceCharged: string;
+  status: string;
+}
+
 interface Registration {
   id: string;
   contactName: string;
@@ -57,6 +65,7 @@ interface Registration {
   totalPrice: string;
   paymentStatus: string;
   participants: Participant[];
+  itemSelections?: ItemSelection[];
 }
 
 interface ItemsCheckinClientProps {
@@ -93,6 +102,7 @@ interface LookupData {
 
 export default function ItemsCheckinClient({ eventId, event, terminology, items, discountRules, paymentConfig, feeSettings, remainingTotalActivitySlots = null, maxTotalActivitySlots = null, membershipTypes }: ItemsCheckinClientProps) {
   const { data: session } = useSession();
+  const router = useRouter();
   const [step, setStep] = useState<Step>('identify');
   const [email, setEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -490,6 +500,25 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
       if (json.success) {
         const checkedIn = json.data.checkedIn as { id: string; checkedInAt: string }[];
         const failed = json.data.failed as { participantId: string; error: string }[];
+        // Applied server-side as part of the call above — the member's
+        // status is Active now, so nothing left to carry into later calls,
+        // and later actions (e.g. a second batch, or adding a walk-in) must
+        // not re-trigger the renewal gate.
+        setPendingMembershipRenewal(null);
+        setRequiresRenewal(false);
+        if (isPaid) addPaymentFlowBreadcrumb('registration checkin save succeeded', { eventId, transactionId: pendingRegistrationPayment!.transactionId });
+        if (failed.length === 0) {
+          // Everyone selected made it through — skip updating the roster
+          // here (no reason to flash the checkboxes to checked-in badges
+          // for a frame) and head straight to the dashboard, which shows
+          // each participant's status and "Already Checked In" on the
+          // action card once it loads.
+          toast.success(checkedIn.length === 1 ? 'Checked in' : `${checkedIn.length} checked in`);
+          setPendingRegistrationPayment(null);
+          router.push(`/events/${eventId}/event-portal`);
+          return;
+        }
+        // Partial failure — stay on this page so the front desk can retry.
         const checkedInById = new Map(checkedIn.map((p) => [p.id, p.checkedInAt]));
         setRegistration((r) => r && ({
           ...r,
@@ -499,22 +528,11 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
           ...(pendingRegistrationPayment ? { paymentStatus: pendingRegistrationPayment.paymentStatus } : {}),
           participants: r.participants.map((p) => (checkedInById.has(p.id) ? { ...p, checkedInAt: checkedInById.get(p.id)! } : p)),
         }));
-        if (failed.length > 0) {
-          toast.error(`${checkedIn.length} checked in, ${failed.length} failed`);
-        } else {
-          toast.success(checkedIn.length === 1 ? 'Checked in' : `${checkedIn.length} checked in`);
-        }
+        toast.error(`${checkedIn.length} checked in, ${failed.length} failed`);
         // Keep failed ids selected so the front desk can retry just those;
         // drop everything that actually succeeded.
         setSelectedForCheckin(new Set(failed.map((f) => f.participantId)));
-        // Applied server-side as part of the call above — the member's
-        // status is Active now, so nothing left to carry into later calls,
-        // and later actions (e.g. a second batch, or adding a walk-in) must
-        // not re-trigger the renewal gate.
-        setPendingMembershipRenewal(null);
-        setRequiresRenewal(false);
         setPendingRegistrationPayment(null);
-        if (isPaid) addPaymentFlowBreadcrumb('registration checkin save succeeded', { eventId, transactionId: pendingRegistrationPayment!.transactionId });
       } else {
         // Payment already captured (isPaid) but the check-in save failed —
         // the money-at-risk case worth reporting, same as a walk-in's save.
@@ -616,8 +634,15 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
     }
 
     // Item-level customFields are answered once per Activity item, as long
-    // as at least one entry has been added for it.
+    // as at least one entry has been added for it — plus the GA item's own
+    // customFields, asked once for the whole walk-in same as the register
+    // flow's GA tile.
     let firstInvalidItemName = '';
+    if (gaItem && gaItem.customFields.length > 0) {
+      const gaFieldErrors = validateDynamicFields(gaItem.customFields, walkInItemFieldValues[gaItem.id] || {});
+      setWalkInItemFieldErrors((prev) => ({ ...prev, [gaItem.id]: gaFieldErrors }));
+      if (Object.values(gaFieldErrors).some(Boolean)) firstInvalidItemName = gaItem.name;
+    }
     for (const item of items) {
       if (!item.isActivity || (walkInEntries[item.id] || []).length === 0) continue;
       const fieldErrors = validateDynamicFields(item.customFields, walkInItemFieldValues[item.id] || {});
@@ -680,6 +705,7 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
           memberId: isMember ? memberId : '',
           participants: filledWalkInParticipants,
           itemSelections: buildWalkInActivitySelections(),
+          ...(gaItem ? { gaCustomFieldResponses: walkInItemFieldValues[gaItem.id] || {} } : {}),
           ...payment,
           ...(membershipRenewal ? { membershipRenewal } : {}),
         }),
@@ -688,13 +714,12 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
       if (json.success) {
         addPaymentFlowBreadcrumb('walk-in checkin save succeeded', { eventId, transactionId: payment.transactionId });
         toast.success('Checked in');
-        setRegistration(json.data);
-        setStep('checkin');
         setPendingMembershipRenewal(null);
         setRequiresRenewal(false);
         setWalkInEntries({});
         setWalkInItemFieldValues({});
         setWalkInItemFieldErrors({});
+        router.push(`/events/${eventId}/event-portal`);
       } else {
         // Payment already captured (isPaid) but the check-in/registration
         // save failed — the money-at-risk case worth reporting.
@@ -738,7 +763,7 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
     const allSoldOut = allEntryTypesSoldOut || eventSlotsFull;
 
     return (
-      <div key={item.id} className="bg-white rounded-xl p-4 border border-slate-200">
+      <div key={item.id} className="bg-white rounded-2xl p-4 border border-slate-200">
         <p className="text-sm font-semibold text-slate-900">{item.name}</p>
         {item.description && <p className="text-xs text-slate-500 mt-0.5">{item.description}</p>}
 
@@ -860,28 +885,35 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
 
   return (
     <PublicLayout eventName={event.name} logoUrl={event.categoryLogoUrl} bgColor={event.categoryBgColor} maxWidth="lg" variant="ticket">
-      <div className="pb-16">
+      <div>
       <p className="text-sm text-slate-500 mb-4">{formatDate(event.date)} · Check-in</p>
 
       {step === 'identify' && (
-        <div className="bg-white rounded-xl p-6 border border-slate-200 space-y-4">
-          <div className="text-center">
-            <HiOutlineShieldCheck className="w-8 h-8 text-primary-600 mx-auto mb-2" />
-            <h2 className="text-sm font-semibold text-slate-900">Verify Your Email</h2>
-            <p className="text-xs text-slate-500 mt-1">We&apos;ll send a code to confirm it&apos;s you before checking you in.</p>
+        <div className="bg-white rounded-2xl p-6 border border-slate-200 space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: 'var(--btn-color)' }}>
+              <HiOutlineShieldCheck className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">Confirm your identity</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Sign in securely before checking you in.</p>
+            </div>
           </div>
-          <GoogleSignInChooser eventId={eventId} mode="checkin" />
-          <div>
-            <label className="label">Email</label>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input" placeholder="you@example.com" autoFocus onKeyDown={(e) => { if (e.key === 'Enter') handleSendCode(); }} />
-          </div>
-          {otpError && <p className="text-sm text-red-600">{otpError}</p>}
-          <button onClick={handleSendCode} disabled={otpSending} className="btn-primary w-full">{otpSending ? 'Sending…' : 'Send Code'}</button>
+          <GoogleSignInChooser eventId={eventId} mode="checkin">
+            <div className="space-y-4">
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">Email</label>
+                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input" placeholder="you@example.com" autoFocus onKeyDown={(e) => { if (e.key === 'Enter') handleSendCode(); }} />
+              </div>
+              {otpError && <p className="text-sm text-red-600">{otpError}</p>}
+              <button onClick={handleSendCode} disabled={otpSending} className="btn-primary w-full">{otpSending ? 'Sending…' : 'Send Code'}</button>
+            </div>
+          </GoogleSignInChooser>
         </div>
       )}
 
       {step === 'otp_verify' && (
-        <div className="bg-white rounded-xl p-6 border border-slate-200 space-y-4">
+        <div className="bg-white rounded-2xl p-6 border border-slate-200 space-y-4">
           <div className="text-center">
             <p className="text-sm text-slate-600">We sent a 6-digit code to <span className="font-medium text-slate-900">{email}</span></p>
           </div>
@@ -912,12 +944,13 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
 
       {step === 'renewal_required' && (
         <div className="space-y-3">
-          <div className="bg-white rounded-xl p-6 border border-slate-200 text-center">
+          <div className="bg-white rounded-2xl p-6 border border-slate-200 text-center">
             <div className="w-12 h-12 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-3">
               <HiOutlineShieldCheck className="w-7 h-7 text-amber-600" />
             </div>
             <h2 className="text-sm font-semibold text-slate-900">Your Membership Has Expired</h2>
-            <p className="text-sm text-slate-500 mt-1">You need to renew your membership in order to check in.</p>
+            <StatusBadge tone="amber">Expired Member</StatusBadge>
+            <p className="text-sm text-slate-500 mt-2">You need to renew your membership in order to check in.</p>
           </div>
           {selectedMembershipType && (
             <PaymentForm
@@ -940,13 +973,21 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
 
       {step === 'not_found' && (
         <div className="space-y-3">
-          <div className="bg-white rounded-xl p-4 border border-slate-200 text-center">
-            <p className="text-sm text-slate-700">We couldn&apos;t find a registration for {email} at this event.</p>
+          <div className="bg-white rounded-2xl p-4 border border-slate-200">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center shrink-0 font-bold text-sm">?</div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900 truncate">Hi there!</p>
+                <p className="text-xs text-slate-500 truncate">{email}</p>
+              </div>
+              <div className="ml-auto shrink-0"><StatusBadge tone="slate">Walk-in — Not Registered</StatusBadge></div>
+            </div>
+            <p className="text-sm text-slate-700 mt-3">We couldn&apos;t find a registration for {email} at this event.</p>
             <p className="text-xs text-slate-500 mt-1">Walking in without registering ahead of time? Fill in who&apos;s attending below and we&apos;ll check you in now.</p>
           </div>
 
           {requiresRenewalNow && selectedMembershipType && (
-            <div className="bg-amber-50 rounded-xl p-4 border border-amber-200 flex items-center justify-between gap-3">
+            <div className="bg-amber-50 rounded-2xl p-4 border border-amber-200 flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-slate-900">Membership Renewal</p>
                 <p className="text-xs text-slate-500">{selectedMembershipType.name} — added to this check-in</p>
@@ -959,7 +1000,7 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
               General Attendance item — same roster UI, same per-person
               pricing, so a walk-in checked in here is priced identically to
               someone who pre-registered. */}
-          <div className="bg-white rounded-xl p-4 border border-slate-200">
+          <div className="bg-white rounded-2xl p-4 border border-slate-200">
             <div className="flex items-baseline justify-between gap-2">
               <p className="text-sm font-semibold text-slate-900">{gaItem?.name || 'Attendance'}</p>
               {walkInUnitPrice > 0 && gaItem?.pricingMode === 'flat' && (
@@ -1031,6 +1072,21 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
                 <HiOutlinePlus className="w-4 h-4" /> Add Another {terminology.participantNoun}
               </button>
             </div>
+            {/* The GA item's own custom fields (e.g. "How did you hear about
+                this event?") — asked on the register page's GA tile too; a
+                walk-in skipped them entirely before this. */}
+            {gaItem && gaItem.customFields.length > 0 && (
+              <div className="mt-3 pl-3 border-l-2 border-slate-200">
+                <DynamicFormRenderer
+                  fields={gaItem.customFields}
+                  values={walkInItemFieldValues[gaItem.id] || {}}
+                  onChange={(v) => setWalkInItemFieldValues((prev) => ({ ...prev, [gaItem.id]: v }))}
+                  errors={walkInItemFieldErrors[gaItem.id] || {}}
+                  onValidate={(e) => setWalkInItemFieldErrors((prev) => ({ ...prev, [gaItem.id]: e }))}
+                  familyMembers={familyMembers}
+                />
+              </div>
+            )}
             {walkInTotal > 0 && (
               <p className="text-xs font-mono tabular-nums font-semibold text-slate-700 mt-3 pt-3 border-t border-slate-100">
                 Total: {formatCurrency(walkInTotal)}
@@ -1126,10 +1182,55 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
         const checkedInCount = registration.participants.filter((p) => !!p.checkedInAt).length;
         const allCheckedIn = total > 0 && checkedInCount === total;
         const noun = total !== 1 ? terminology.participantNounPlural.toLowerCase() : terminology.participantNoun.toLowerCase();
+        const firstName = registration.contactName.split(' ')[0] || registration.contactName;
+        const identityBadge = requiresRenewalNow || (isMember && requiresRenewal)
+          ? { tone: 'amber' as const, label: 'Expired Member' }
+          : isMember
+            ? { tone: 'green' as const, label: 'Active Member' }
+            : { tone: 'violet' as const, label: 'Guest' };
+        const activeItemSelections = (registration.itemSelections || []).filter((s) => s.status !== 'cancelled');
         return (
         <div className="space-y-3">
+        {allCheckedIn ? (
+          <div className="bg-green-50 border border-green-200 rounded-2xl p-5 text-center">
+            <div className="w-11 h-11 rounded-full bg-green-500 text-white flex items-center justify-center mx-auto mb-2">
+              <HiOutlineCheckCircle className="w-6 h-6" />
+            </div>
+            <p className="text-sm font-semibold text-slate-900">You&apos;re checked in, {firstName}!</p>
+            <p className="text-xs text-slate-500 mt-0.5">See you inside.</p>
+          </div>
+        ) : (
+          <div className="bg-white rounded-2xl p-4 border border-slate-200 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0" style={{ backgroundColor: 'var(--btn-color)' }}>
+              {initials(registration.contactName)}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-slate-900 truncate">Welcome back, {firstName}!</p>
+              <p className="text-xs text-slate-500 truncate">{email}</p>
+            </div>
+            <div className="shrink-0"><StatusBadge tone={identityBadge.tone}>{identityBadge.label}</StatusBadge></div>
+          </div>
+        )}
+        {activeItemSelections.length > 0 && (
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Items</p>
+              <StatusBadge tone={registration.paymentStatus === 'paid' ? 'green' : 'amber'}>
+                {registration.paymentStatus === 'paid' ? 'Paid' : 'Payment Due'}
+              </StatusBadge>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {activeItemSelections.map((s, i) => (
+                <div key={i} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                  <span className="text-sm text-slate-700">{s.itemName}{Number(s.quantity) > 1 ? ` ×${s.quantity}` : ''}</span>
+                  <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 shrink-0">{formatCurrency(parseAmount(s.priceCharged))}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {requiresRenewalNow && selectedMembershipType && (
-          <div className="bg-amber-50 rounded-xl p-4 border border-amber-200 flex items-center justify-between gap-3">
+          <div className="bg-amber-50 rounded-2xl p-4 border border-amber-200 flex items-center justify-between gap-3">
             <div>
               <p className="text-sm font-semibold text-slate-900">Membership Renewal</p>
               <p className="text-xs text-slate-500">{selectedMembershipType.name} — required to complete check-in</p>
@@ -1138,7 +1239,7 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
           </div>
         )}
         {!requiresRenewalNow && registrationOutstandingBalance > 0 && (
-          <div className="bg-amber-50 rounded-xl p-4 border border-amber-200 flex items-center justify-between gap-3">
+          <div className="bg-amber-50 rounded-2xl p-4 border border-amber-200 flex items-center justify-between gap-3">
             <div>
               <p className="text-sm font-semibold text-slate-900">Payment Required</p>
               <p className="text-xs text-slate-500">Balance due before check-in can be completed</p>
@@ -1146,7 +1247,7 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
             <span className="text-sm font-bold text-slate-900 font-mono tabular-nums shrink-0">{formatCurrency(registrationOutstandingBalance)}</span>
           </div>
         )}
-        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
           <div className={`px-4 py-3 border-b border-dashed ${allCheckedIn ? 'bg-green-50 border-green-200' : 'border-slate-200'}`}>
             <p className="text-sm font-semibold text-slate-900">{registration.contactName}</p>
             <p className={`text-[11px] font-mono tabular-nums uppercase tracking-wide mt-0.5 ${allCheckedIn ? 'text-green-600 font-semibold' : 'text-slate-400'}`}>
@@ -1179,24 +1280,25 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
                       <HiOutlineCheckCircle className="w-5 h-5" />
                     </div>
                   ) : (
+                    // Checkbox, not a toggle — a green switch here read as
+                    // "already checked in" (that color is reserved for the
+                    // badge above), when it only meant "selected to check in
+                    // now." Uses the event's accent color instead.
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         toggleSelectedForCheckin(p.id);
                       }}
-                      role="switch"
+                      role="checkbox"
                       aria-checked={selected}
                       aria-label={selected ? `Deselect ${p.name}` : `Select ${p.name}`}
-                      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
-                        selected ? 'bg-green-500' : 'bg-slate-200'
+                      className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border-2 transition-colors ${
+                        selected ? 'border-transparent text-white' : 'border-slate-300 bg-white text-transparent'
                       }`}
+                      style={selected ? { backgroundColor: 'var(--btn-color)' } : undefined}
                     >
-                      <span
-                        className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform ${
-                          selected ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
+                      <HiOutlineCheck className="w-5 h-5" />
                     </button>
                   )}
                 </div>
@@ -1265,13 +1367,6 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
         );
       })()}
       </div>
-      <EventBottomNav
-        eventId={eventId}
-        active="checkin"
-        eventDate={event.date}
-        registerLabel={terminology.registerCta}
-        checkinLabel={terminology.checkinCta}
-      />
     </PublicLayout>
   );
 }

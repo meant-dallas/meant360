@@ -202,6 +202,9 @@ export async function getItemsEventPublicDetail(eventId: string) {
       categoryBgColor,
       registrationOpen: event.registrationOpen === 'true',
       showOnPortal: event.showOnPortal !== 'false',
+      venue: catalog.venue,
+      eventTime: catalog.eventTime,
+      highlightTags: catalog.highlightTags,
       ...registrationFeatures,
     },
     registrantTypes: catalog.registrantTypes,
@@ -287,6 +290,9 @@ export async function getItemsEventHomeDetail(eventId: string) {
     activityPricingMode: '',
     guestPolicy: '',
     registrationOpen: event.registrationOpen === 'true' ? 'true' : '',
+    venue: catalog.venue,
+    eventTime: catalog.eventTime,
+    highlightTags: catalog.highlightTags,
     capacity,
     capacityMode: 'per_registration',
     spotsRemaining,
@@ -1700,6 +1706,10 @@ export async function createWalkInRegistration(eventId: string, input: {
   // `participants` above flagged isParticipant: true (see resolveSelections'
   // eligibleParticipantNames), same rule the register flow enforces.
   itemSelections?: ItemSelectionInput[];
+  // Answers to the General Attendance item's own custom fields — kept
+  // separate from itemSelections because the GA row's quantity below is
+  // always server-derived from participants.length, never client-supplied.
+  gaCustomFieldResponses?: Record<string, unknown>;
   paymentStatus?: string;
   paymentMethod?: string;
   transactionId?: string;
@@ -1722,7 +1732,7 @@ export async function createWalkInRegistration(eventId: string, input: {
     // server-side in createItemsRegistration, same as a normal registration.
     // Any Activity entries the walk-in also picked ride alongside it.
     itemSelections: [
-      ...(gaItem ? [{ itemId: gaItem.id, quantity: input.participants.length }] : []),
+      ...(gaItem ? [{ itemId: gaItem.id, quantity: input.participants.length, customFieldResponses: input.gaCustomFieldResponses }] : []),
       ...(input.itemSelections || []),
     ],
     paymentStatus: input.paymentStatus || '',

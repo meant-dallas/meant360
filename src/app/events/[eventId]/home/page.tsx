@@ -8,6 +8,7 @@ import { NotFoundError } from '@/services/crud.service';
 import { eventRepository } from '@/repositories';
 import type { SocialLinks, PublicSponsor } from '@/types';
 import EventHomeClient from './EventHomeClient';
+import ItemsEventHomeClient, { type ItemsEventData } from './ItemsEventHomeClient';
 import * as Sentry from '@sentry/nextjs';
 
 export const dynamic = 'force-dynamic';
@@ -32,9 +33,10 @@ export default async function EventHomePage({ params }: PageProps) {
   const bare = await eventRepository.findById(params.eventId);
   if (!bare) notFound();
 
+  const isItemsModel = bare.registrationModel === 'items';
   let event;
   try {
-    event = bare.registrationModel === 'items'
+    event = isItemsModel
       ? await getItemsEventHomeDetail(params.eventId)
       : await getPublicDetail(params.eventId);
   } catch (error) {
@@ -57,5 +59,8 @@ export default async function EventHomePage({ params }: PageProps) {
     Sentry.captureException(err, { extra: { context: 'Sponsor lookup failed on event home page', eventId: params.eventId } });
   }
 
+  if (isItemsModel) {
+    return <ItemsEventHomeClient event={event as unknown as ItemsEventData} socialLinks={socialLinks} sponsors={sponsors} />;
+  }
   return <EventHomeClient event={event} socialLinks={socialLinks} sponsors={sponsors} />;
 }
