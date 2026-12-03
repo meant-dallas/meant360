@@ -1,6 +1,6 @@
 import { notFound, redirect } from 'next/navigation';
 import { Metadata } from 'next';
-import { getItemsEventPublicDetail, getItemsEventHomeDetail } from '@/services/event-items.service';
+import { getItemsEventPublicDetail } from '@/services/event-items.service';
 import { getPublicSponsors } from '@/services/sponsors.service';
 import { eventRepository } from '@/repositories';
 import type { PublicSponsor } from '@/types';
@@ -31,13 +31,7 @@ export default async function ConfirmIdentityPage({ params }: PageProps) {
   if (!bare) notFound();
   if (bare.registrationModel !== 'items') redirect(`/events/${params.eventId}/home`);
 
-  // getItemsEventPublicDetail doesn't carry capacity/spotsRemaining (only
-  // getItemsEventHomeDetail computes those) — fetched separately rather than
-  // widening the shared public-detail service used by register/checkin too.
-  const [itemsDetail, homeDetail] = await Promise.all([
-    getItemsEventPublicDetail(params.eventId),
-    getItemsEventHomeDetail(params.eventId),
-  ]);
+  const itemsDetail = await getItemsEventPublicDetail(params.eventId);
 
   let sponsors: { eventSponsors: PublicSponsor[]; generalSponsors: PublicSponsor[] } = { eventSponsors: [], generalSponsors: [] };
   try {
@@ -50,11 +44,7 @@ export default async function ConfirmIdentityPage({ params }: PageProps) {
   return (
     <ConfirmIdentityClient
       eventId={params.eventId}
-      event={{
-        ...itemsDetail.event,
-        capacity: homeDetail.capacity,
-        spotsRemaining: homeDetail.spotsRemaining,
-      }}
+      event={itemsDetail.event}
       terminology={itemsDetail.terminology}
       sponsors={sponsors}
       items={itemsDetail.items}

@@ -466,7 +466,7 @@ export default function ItemsRegisterClient({
         // $0 before there's anything to actually waive.
         quantity = blankRows === participants.length
           ? Math.max(1, participants.length)
-          : countUnwaivedRosterNames(participants.map((p) => p.name), waivedGaNames) + blankRows;
+          : countUnwaivedRosterNames(participants, waivedGaNames, item.chargeAboveAge) + blankRows;
       } else {
         quantity = Math.max(1, quantities[item.id] || 1);
       }

@@ -1,4 +1,4 @@
-import type { FormFieldConfig, ActivityConfig, ActivityPricingMode, ActivityMode, GuestPolicy, ActivityRegistration, EventPaymentConfig, ItemConfig, ItemCatalog, ItemsTerminology, RegistrantType } from '@/types';
+import type { FormFieldConfig, ActivityConfig, ActivityPricingMode, ActivityMode, GuestPolicy, ActivityRegistration, EventPaymentConfig, ItemConfig, ItemCatalog, ItemsTerminology, RegistrantType, ParticipantFieldConfig } from '@/types';
 import { DEFAULT_PRICING_RULES } from '@/lib/pricing';
 
 // ========================================
@@ -23,6 +23,16 @@ export function parseGuestPolicy(json: string): GuestPolicy {
 }
 
 export function parseFormConfig(json: string): FormFieldConfig[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function parseParticipantFields(json: string): ParticipantFieldConfig[] {
   if (!json) return [];
   try {
     const parsed = JSON.parse(json);
@@ -350,21 +360,27 @@ export interface RegistrationFeatureFlags {
   // refund (PayPal/Square) vs. always routing to manual/treasurer handling.
   // Does not gate whether cancellation itself is permitted.
   cancelRefundEnabled: boolean;
+  // Whether this event tracks pickup/checkout after check-in — see
+  // Event.checkoutEnabled.
+  checkoutEnabled: boolean;
 }
 
 /**
- * Resolve the self-service edit / cancel / refund feature flags for an
- * event. Plain per-event booleans — off unless the admin form has explicitly
- * saved `'true'` for this event (same pattern as registrationOpen/showOnPortal).
+ * Resolve the self-service edit / cancel / refund / checkout feature flags
+ * for an event. Plain per-event booleans — off unless the admin form has
+ * explicitly saved `'true'` for this event (same pattern as
+ * registrationOpen/showOnPortal).
  */
 export function resolveRegistrationFeatures(event: {
   selfServiceEditEnabled?: string;
   selfServiceCancelEnabled?: string;
   cancelRefundEnabled?: string;
+  checkoutEnabled?: string;
 }): RegistrationFeatureFlags {
   return {
     selfServiceEditEnabled: event.selfServiceEditEnabled === 'true',
     selfServiceCancelEnabled: event.selfServiceCancelEnabled === 'true',
     cancelRefundEnabled: event.cancelRefundEnabled === 'true',
+    checkoutEnabled: event.checkoutEnabled === 'true',
   };
 }

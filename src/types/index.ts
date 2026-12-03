@@ -162,6 +162,20 @@ export interface FormFieldConfig {
   linkUrl?: string;
 }
 
+// Admin-defined per-participant operational field (room number, bus number,
+// mark/result, ...) for items-model events — see Event.participantFields.
+// Values live as a freeform { [key]: value } JSON blob on each
+// EventRegistrationParticipant.assignedFields; these definitions are what
+// give that blob a stable key→label mapping and control which keys the
+// registrant is allowed to see on the event portal (e.g. a result that
+// shouldn't be revealed early). Key is generated once and never derived
+// from the label, so renaming a field later doesn't orphan stored data.
+export interface ParticipantFieldConfig {
+  key: string;
+  label: string;
+  visibleOnPortal: boolean;
+}
+
 // --- Activity Configuration ---
 export interface ActivityConfig {
   id: string;
@@ -251,12 +265,28 @@ export interface ItemConfig {
   // its price. Standard (non-activity) items have no named participants to
   // match against, so this isn't offered for them.
   waivesGeneralAttendance?: boolean;
+  // Only meaningful when isGeneralAttendance && pricingMode === 'per_participant'.
+  // If set, only roster participants whose age is strictly greater than this
+  // value are charged GA; everyone else is free. A blank/unparseable age is
+  // always treated as above the threshold (chargeable) — age is optional on
+  // the roster and we'd rather bill-then-reconcile than silently waive
+  // someone who just didn't fill in an age.
+  chargeAboveAge?: number;
   // Restricts which registrant identity can see/select this item — e.g. a
   // Dinner Gala that's members-only vs. a Math Olympiad open to both.
   // Undefined/absent means visible to both, so events configured before
   // this feature existed render identically to today.
   visibleToMembers?: boolean;
   visibleToGuests?: boolean;
+  // Admin-assigned per-participant operational fields scoped to THIS
+  // Activity specifically (competition room, score/percentile, ...) — same
+  // shape as Event.participantFields but per-item, since one person entered
+  // in multiple Activities needs a different value in each (e.g. a
+  // different room for Math Olympiad vs. Science Olympiad). Only meaningful
+  // when isActivity is true. Values live on the entry's own participant
+  // record (EventRegistrationItemSelection.participantNames[].assignedFields),
+  // never on the General Attendance roster.
+  participantFieldDefs?: ParticipantFieldConfig[];
 }
 
 // Which kinds of registrant this event accepts. 'family' is mutually

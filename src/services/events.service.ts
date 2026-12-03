@@ -464,6 +464,7 @@ export const eventService = createCrudService({
     items: String(data.items || ''),
     pricingRules: String(data.pricingRules || ''),
     formConfig: String(data.formConfig || ''),
+    participantFields: String(data.participantFields || ''),
     activities: String(data.activities || ''),
     activityPricingMode: String(data.activityPricingMode || ''),
     guestPolicy: String(data.guestPolicy || ''),
@@ -479,6 +480,7 @@ export const eventService = createCrudService({
     selfServiceEditEnabled: String(data.selfServiceEditEnabled || '').toLowerCase() === 'true' ? 'true' : 'false',
     selfServiceCancelEnabled: String(data.selfServiceCancelEnabled || '').toLowerCase() === 'true' ? 'true' : 'false',
     cancelRefundEnabled: String(data.cancelRefundEnabled || '').toLowerCase() === 'true' ? 'true' : 'false',
+    checkoutEnabled: String(data.checkoutEnabled || '').toLowerCase() === 'true' ? 'true' : 'false',
   }),
   onBeforeDelete: async (record) => {
     await deleteEventPaymentConfig(String(record.id));

@@ -5,7 +5,7 @@ const JSON_FIELDS = ['customFieldResponses'];
 
 const UPDATABLE_FIELDS = new Set([
   'quantity', 'priceCharged', 'customFieldResponses',
-  'status', 'cancelledAt', 'refundedAmount',
+  'status', 'cancelledAt', 'refundedAmount', 'participantNames',
 ]);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

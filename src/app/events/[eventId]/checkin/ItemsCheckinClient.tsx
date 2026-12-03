@@ -17,7 +17,7 @@ import OtpInput from '@/components/ui/OtpInput';
 import { validateName, validateAge, validateNameRequired } from '@/lib/validation';
 import { calculateItemsPrice, collectGeneralAttendanceWaivedNames, countUnwaivedRosterNames, type ItemPriceInput } from '@/lib/pricing';
 import toast from 'react-hot-toast';
-import type { ItemsTerminology, ItemConfig, EntryTypeConfig, DiscountRules, EventPaymentConfig, MembershipTypeConfig } from '@/types';
+import type { ItemsTerminology, ItemConfig, EntryTypeConfig, DiscountRules, EventPaymentConfig, MembershipTypeConfig, ParticipantFieldConfig } from '@/types';
 import { HiOutlineCheckCircle, HiOutlineShieldCheck, HiOutlinePlus, HiOutlineTrash, HiOutlineExclamationTriangle, HiOutlineCheck } from 'react-icons/hi2';
 
 interface EntryTypeWithCapacity extends EntryTypeConfig {
@@ -49,7 +49,36 @@ interface Participant {
   name: string;
   age: string;
   checkedInAt: string;
+  checkedOutAt?: string;
   isParticipant?: string;
+  assignedFields?: string;
+}
+
+// Staff view — labels every value using the event's configured participant
+// fields (see ParticipantFieldConfig), showing all of them regardless of
+// portal-visibility (that's a registrant-facing restriction only, not a
+// staff one). A key with no matching definition still shows, keyed by its
+// raw JSON key, so nothing already entered silently disappears.
+function formatAssignedFields(json: string | undefined, defs: ParticipantFieldConfig[]): string {
+  if (!json) return '';
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(json);
+    if (typeof parsed !== 'object' || parsed === null) return '';
+  } catch {
+    return '';
+  }
+  const remaining = { ...parsed };
+  const parts: string[] = [];
+  for (const def of defs) {
+    const v = remaining[def.key];
+    delete remaining[def.key];
+    if (v !== '' && v != null) parts.push(`${def.label}: ${v}`);
+  }
+  for (const [k, v] of Object.entries(remaining)) {
+    if (v !== '' && v != null) parts.push(`${k}: ${v}`);
+  }
+  return parts.join(' · ');
 }
 
 interface ItemSelection {
@@ -71,7 +100,7 @@ interface Registration {
 
 interface ItemsCheckinClientProps {
   eventId: string;
-  event: { name: string; date: string; categoryLogoUrl?: string; categoryBgColor?: string };
+  event: { name: string; date: string; categoryLogoUrl?: string; categoryBgColor?: string; participantFields?: ParticipantFieldConfig[] };
   terminology: ItemsTerminology;
   items: ItemWithCapacity[];
   // Sibling/multi-event/early-bird rules — needed so a walk-in's Activity
@@ -265,7 +294,7 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
     })),
   ), [walkInActivityLineItems]);
   const walkInGaQuantity = gaItem?.pricingMode === 'per_participant'
-    ? countUnwaivedRosterNames(filledWalkInParticipants.map((p) => p.name), walkInWaivedGaNames)
+    ? countUnwaivedRosterNames(filledWalkInParticipants, walkInWaivedGaNames, gaItem.chargeAboveAge)
     : walkInQuantity;
   const walkInGaAmount = gaItem ? (gaItem.pricingMode === 'flat' ? walkInUnitPrice : walkInUnitPrice * walkInGaQuantity) : 0;
 
@@ -1278,7 +1307,11 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
                         <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 align-middle">Participant</span>
                       )}
                     </p>
+                    {formatAssignedFields(p.assignedFields, event.participantFields || []) && (
+                      <p className="text-[11px] text-slate-500 mt-0.5">{formatAssignedFields(p.assignedFields, event.participantFields || [])}</p>
+                    )}
                     {p.checkedInAt && <p className="text-[11px] text-green-600 font-mono tabular-nums mt-0.5">Checked in</p>}
+                    {p.checkedOutAt && <p className="text-[11px] text-blue-600 font-mono tabular-nums mt-0.5">Checked out</p>}
                   </div>
                   {p.checkedInAt ? (
                     <div className="w-9 h-9 rounded-lg bg-green-500 text-white flex items-center justify-center shrink-0">

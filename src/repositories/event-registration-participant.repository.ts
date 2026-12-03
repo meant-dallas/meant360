@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/db';
 import { toStringRecord } from './base.repository';
 
-const UPDATABLE_FIELDS = new Set(['name', 'age', 'checkedInAt']);
+const UPDATABLE_FIELDS = new Set(['name', 'age', 'checkedInAt', 'checkedOutAt', 'assignedFields']);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toRecord(row: any): Record<string, string> {

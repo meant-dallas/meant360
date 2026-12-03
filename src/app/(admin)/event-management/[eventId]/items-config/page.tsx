@@ -7,11 +7,12 @@ import { useSession } from 'next-auth/react';
 import PageHeader from '@/components/ui/PageHeader';
 import ItemsConfigurator from '@/components/events/ItemsConfigurator';
 import FormFieldConfigurator from '@/components/events/FormFieldConfigurator';
+import ParticipantFieldsConfigurator from '@/components/events/ParticipantFieldsConfigurator';
 import PaymentOptionsSection from '@/components/events/PaymentOptionsSection';
 import DiscountsForm from '@/components/events/DiscountsForm';
-import { parseItemCatalog, serializeItemCatalog, DEFAULT_ITEM_CATALOG, parseFormConfig, DEFAULT_ITEMS_TERMINOLOGY } from '@/lib/event-config';
+import { parseItemCatalog, serializeItemCatalog, DEFAULT_ITEM_CATALOG, parseFormConfig, parseParticipantFields, DEFAULT_ITEMS_TERMINOLOGY } from '@/lib/event-config';
 import { DEFAULT_EVENT_PAYMENT_CONFIG } from '@/lib/event-config';
-import type { ItemCatalog, FormFieldConfig, EventPaymentConfig, ItemsTerminology, ItemConfig } from '@/types';
+import type { ItemCatalog, FormFieldConfig, EventPaymentConfig, ItemsTerminology, ItemConfig, ParticipantFieldConfig } from '@/types';
 import toast from 'react-hot-toast';
 import { HiOutlineArrowLeft, HiOutlineHome, HiOutlineClipboardDocumentList, HiOutlineCheckCircle } from 'react-icons/hi2';
 
@@ -27,6 +28,7 @@ interface EventForm {
   selfServiceEditEnabled: string;
   selfServiceCancelEnabled: string;
   cancelRefundEnabled: string;
+  checkoutEnabled: string;
 }
 
 // Every items-model event needs exactly one General Attendance item — seeded
@@ -66,6 +68,7 @@ const emptyForm: EventForm = {
   selfServiceEditEnabled: 'false',
   selfServiceCancelEnabled: 'false',
   cancelRefundEnabled: 'false',
+  checkoutEnabled: 'false',
 };
 
 export default function ItemsEventConfigPage() {
@@ -85,6 +88,7 @@ export default function ItemsEventConfigPage() {
   // displayed value from the array on every render.
   const [highlightTagsText, setHighlightTagsText] = useState('');
   const [formConfig, setFormConfig] = useState<FormFieldConfig[]>([]);
+  const [participantFields, setParticipantFields] = useState<ParticipantFieldConfig[]>([]);
   const [paymentConfig, setPaymentConfig] = useState<EventPaymentConfig>({ ...DEFAULT_EVENT_PAYMENT_CONFIG });
   // Event Categories are managed in Settings (also used for email "From"
   // addresses) — sourced here so this event's Category field is a dropdown
@@ -115,6 +119,7 @@ export default function ItemsEventConfigPage() {
           selfServiceEditEnabled: event.selfServiceEditEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
           selfServiceCancelEnabled: event.selfServiceCancelEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
           cancelRefundEnabled: event.cancelRefundEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
+          checkoutEnabled: event.checkoutEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
         });
         const loadedCatalog = parseItemCatalog(event.items || '');
         setCatalog(loadedCatalog.items.length === 0
@@ -122,6 +127,7 @@ export default function ItemsEventConfigPage() {
           : loadedCatalog);
         setHighlightTagsText((loadedCatalog.highlightTags || []).join(', '));
         setFormConfig(parseFormConfig(event.formConfig || ''));
+        setParticipantFields(parseParticipantFields(event.participantFields || ''));
       } else {
         toast.error('Event not found');
       }
@@ -166,6 +172,7 @@ export default function ItemsEventConfigPage() {
           registrationModel: 'items',
           items: serializeItemCatalog(catalog),
           formConfig: formConfig.length > 0 ? JSON.stringify(formConfig) : '',
+          participantFields: participantFields.length > 0 ? JSON.stringify(participantFields) : '',
         }),
       });
       const json = await res.json();
@@ -282,6 +289,10 @@ export default function ItemsEventConfigPage() {
             <label className="flex items-center gap-2 cursor-pointer">
               <input type="checkbox" checked={form.cancelRefundEnabled === 'true'} onChange={(e) => setForm({ ...form, cancelRefundEnabled: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300">Refund Allowed</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={form.checkoutEnabled === 'true'} onChange={(e) => setForm({ ...form, checkoutEnabled: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
+              <span className="text-sm text-gray-700 dark:text-gray-300" title="Shows a Check Out button on the event portal once a registrant has checked in — e.g. for a kids' exam where a parent drops off and must later pick up">Enable Checkout</span>
             </label>
           </div>
           <div>
@@ -475,6 +486,14 @@ export default function ItemsEventConfigPage() {
             </div>
           </div>
           <FormFieldConfigurator fields={formConfig} onChange={setFormConfig} />
+        </div>
+
+        <div className="card p-4 space-y-3">
+          <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">Participant Fields</h2>
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            Operational data staff assigns per attendee after registration — room number, seat assignment, bus number, a result, etc. Each field shows as its own column on the Participants page and can be bulk-edited there. &quot;Visible on Portal&quot; fields also show up on the registrant&apos;s own event portal page.
+          </p>
+          <ParticipantFieldsConfigurator fields={participantFields} onChange={setParticipantFields} />
         </div>
 
         <div className="card p-4 space-y-3">

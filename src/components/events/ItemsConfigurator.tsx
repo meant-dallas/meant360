@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { ItemConfig, ItemPricingMode, FormFieldConfig, EntryTypeConfig } from '@/types';
 import FormFieldConfigurator from './FormFieldConfigurator';
 import EntryTypesConfigurator from './EntryTypesConfigurator';
+import ParticipantFieldsConfigurator from './ParticipantFieldsConfigurator';
 import { HiOutlinePlus, HiOutlinePencil, HiOutlineTrash, HiOutlineArrowUp, HiOutlineArrowDown, HiOutlineDocumentDuplicate } from 'react-icons/hi2';
 
 interface ItemsConfiguratorProps {
@@ -135,7 +136,9 @@ export default function ItemsConfigurator({ items, onChange }: ItemsConfigurator
       isGeneralAttendance: item.isGeneralAttendance,
       isActivity: item.isActivity,
       waivesGeneralAttendance: item.waivesGeneralAttendance ?? false,
+      chargeAboveAge: item.chargeAboveAge,
       entryTypes: item.entryTypes || [],
+      participantFieldDefs: item.participantFieldDefs || [],
       visibleToMembers: item.visibleToMembers ?? true,
       visibleToGuests: item.visibleToGuests ?? true,
     });
@@ -214,6 +217,16 @@ export default function ItemsConfigurator({ items, onChange }: ItemsConfigurator
               />
               <span className="text-sm text-gray-700 dark:text-gray-300">Participants on this item already cover General Attendance (waives the GA fee for them)</span>
             </label>
+            <div>
+              <label className="label">Participant Fields</label>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
+                Operational data staff assigns per entrant on this Activity specifically — competition room, score, placement, etc. Separate from the event-wide Participant Fields in Event Details, since the same person entered in multiple Activities often needs a different value in each.
+              </p>
+              <ParticipantFieldsConfigurator
+                fields={draft.participantFieldDefs || []}
+                onChange={(participantFieldDefs) => setDraft({ ...draft, participantFieldDefs })}
+              />
+            </div>
           </div>
         ) : (
           <>
@@ -242,6 +255,21 @@ export default function ItemsConfigurator({ items, onChange }: ItemsConfigurator
                 <input type="number" min={0} step="0.01" value={draft.guestPrice} onChange={(e) => setDraft({ ...draft, guestPrice: parseFloat(e.target.value) || 0 })} className="input" />
               </div>
             </div>
+            {behavior === 'general_attendance' && draft.pricingMode === 'per_participant' && (
+              <div>
+                <label className="label">Charge above age (optional)</label>
+                <input
+                  type="number" min={0}
+                  value={draft.chargeAboveAge ?? ''}
+                  onChange={(e) => setDraft({ ...draft, chargeAboveAge: e.target.value ? parseInt(e.target.value, 10) : undefined })}
+                  className="input" placeholder="Charge everyone"
+                />
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  Only attendees older than this age are charged — e.g. 10 charges anyone over 10 and leaves younger kids free.
+                  Leave blank to charge everyone. An attendee with no age entered is always charged (treated as above the limit).
+                </p>
+              </div>
+            )}
           </>
         )}
 
@@ -332,6 +360,7 @@ export default function ItemsConfigurator({ items, onChange }: ItemsConfigurator
                         ${item.memberPrice}{item.guestPrice !== item.memberPrice ? ` / $${item.guestPrice} guest` : ''}
                         <span className="text-gray-400 dark:text-gray-500"> · {PRICING_MODE_LABELS[item.pricingMode]}</span>
                         {item.capacity != null ? <span className="text-gray-400 dark:text-gray-500"> · cap {item.capacity}</span> : null}
+                        {item.isGeneralAttendance && item.chargeAboveAge !== undefined ? <span className="text-gray-400 dark:text-gray-500"> · free ≤ age {item.chargeAboveAge}</span> : null}
                       </span>
                     )}
                     <div className="flex items-center gap-0.5">
