@@ -4,9 +4,9 @@ import * as Sentry from '@sentry/nextjs';
 import { parseAmount } from '@/lib/utils';
 import { isMemberActive } from '@/lib/member-status';
 import { logActivity } from '@/lib/audit-log';
-import { parseItemCatalog, parseFormConfig, resolveRegistrationFeatures, registrantTypeLabel, getItemsTerminology, isAllowedGuestEmail } from '@/lib/event-config';
+import { parseItemCatalog, parseFormConfig, parseParticipantFields, resolveRegistrationFeatures, registrantTypeLabel, getItemsTerminology, isAllowedGuestEmail } from '@/lib/event-config';
 import { calculateItemsPrice, itemLabelWithQuantity, collectGeneralAttendanceWaivedNames, countUnwaivedRosterNames, type ItemPriceInput } from '@/lib/pricing';
-import { buildItemsRegistrationEmail, buildItemsRegistrationAdminAlertEmail, type ItemsEmailLineItem, type ItemsEmailPriceBreakdown } from '@/lib/items-registration-emails';
+import { buildItemsRegistrationEmail, buildItemsRegistrationAdminAlertEmail, buildItemsCheckinFieldsEmail, type ItemsEmailLineItem, type ItemsEmailPriceBreakdown } from '@/lib/items-registration-emails';
 import { formatCustomMessage } from '@/lib/email-templates';
 import { describeRefundOutcome } from '@/lib/refund-outcome';
 import { getAppUrl } from '@/lib/app-url';
@@ -101,6 +101,13 @@ export class SelfServiceCancelDisabledError extends Error {
   }
 }
 
+export class CheckoutNotEnabledError extends Error {
+  constructor() {
+    super('Checkout is not enabled for this event.');
+    this.name = 'CheckoutNotEnabledError';
+  }
+}
+
 export class RegistrationCancelledError extends Error {
   constructor() {
     super('This registration has been cancelled.');
@@ -150,6 +157,12 @@ export async function getItemsEventPublicDetail(eventId: string) {
   const event = await requireItemsEvent(eventId);
   const catalog = parseItemCatalog(event.items);
   const formConfig = parseFormConfig(event.formConfig);
+  // Full field list (including non-portal-visible ones) — shared by both
+  // the portal (self-service, must filter to visibleOnPortal before
+  // rendering) and the check-in page (staff, sees every field regardless
+  // of portal visibility). Filtering is a client-side rendering decision,
+  // not a data-layer one, same as every other config this function returns.
+  const participantFields = parseParticipantFields(event.participantFields);
   const registrationFeatures = resolveRegistrationFeatures(event);
 
   const items = await Promise.all(
@@ -205,6 +218,7 @@ export async function getItemsEventPublicDetail(eventId: string) {
       venue: catalog.venue,
       eventTime: catalog.eventTime,
       highlightTags: catalog.highlightTags,
+      participantFields,
       ...registrationFeatures,
     },
     registrantTypes: catalog.registrantTypes,
@@ -664,7 +678,7 @@ function resolveSelections(
  */
 function applyGeneralAttendanceWaiver(
   resolvedSelections: ResolvedSelection[],
-  rosterParticipants: { name: string; isParticipant?: boolean }[],
+  rosterParticipants: { name: string; age?: string; isParticipant?: boolean }[],
   isMember: boolean,
 ): ResolvedSelection[] {
   const gaIndex = resolvedSelections.findIndex((s) => s.item.isGeneralAttendance);
@@ -677,9 +691,9 @@ function applyGeneralAttendanceWaiver(
     waivesGeneralAttendance: sel.item.waivesGeneralAttendance,
     participantNames: (sel.participants || []).map((p) => p.name || ''),
   })));
-  if (waivedNames.size === 0) return resolvedSelections;
+  if (waivedNames.size === 0 && gaSelection.item.chargeAboveAge === undefined) return resolvedSelections;
 
-  const chargeableCount = countUnwaivedRosterNames(rosterParticipants.map((p) => p.name || ''), waivedNames);
+  const chargeableCount = countUnwaivedRosterNames(rosterParticipants, waivedNames, gaSelection.item.chargeAboveAge);
 
   const updated = [...resolvedSelections];
   updated[gaIndex] = { ...gaSelection, price: computeSelectionPrice(gaSelection.item, chargeableCount, isMember) };
@@ -1465,6 +1479,45 @@ function recordAttendanceInBackground(eventId: string, contactEmail: string, mem
   });
 }
 
+// Fire-and-forget, called only for participants newly checked in this
+// request (never for an idempotent re-check-in) — sends nothing at all if
+// the event has no portal-visible participant fields, or none of them have
+// a value set for anyone in this batch, so events that don't use this
+// feature see zero change in email volume.
+function sendCheckinFieldsEmailInBackground(registration: Record<string, string>, newlyCheckedIn: Record<string, string>[]) {
+  (async () => {
+    const event = await eventRepository.findById(registration.eventId);
+    if (!event) return;
+    const portalFields = parseParticipantFields(event.participantFields).filter((f) => f.visibleOnPortal);
+    if (portalFields.length === 0) return;
+
+    // Every newly-checked-in participant gets listed with every configured
+    // field (blank ones render as "Not available" — see
+    // buildItemsCheckinFieldsEmail), but the email as a whole is only worth
+    // sending if at least one field somewhere in the batch actually has a
+    // value; otherwise it'd be a wall of "Not available" boxes.
+    const participants = newlyCheckedIn.map((p) => {
+      let parsed: Record<string, unknown> = {};
+      if (p.assignedFields) {
+        try { parsed = JSON.parse(p.assignedFields); } catch { /* ignore malformed */ }
+      }
+      const fields = portalFields.map((f) => {
+        const v = parsed[f.key];
+        return { label: f.label, value: v !== '' && v != null ? String(v) : null };
+      });
+      return { name: p.name, age: p.age || undefined, fields };
+    });
+
+    const hasAnyValue = participants.some((p) => p.fields.some((f) => f.value != null));
+    if (!hasAnyValue) return;
+
+    const html = buildItemsCheckinFieldsEmail({ eventName: event.name, contactName: registration.contactName, participants });
+    await sendEmail([registration.contactEmail], `Checked In: ${event.name}`, html, 'system');
+  })().catch((err) => {
+    Sentry.captureException(err, { extra: { context: 'sendCheckinFieldsEmail failed', registrationId: registration.id } });
+  });
+}
+
 export async function checkinItemsParticipant(
   registrationId: string,
   participantId: string,
@@ -1484,6 +1537,7 @@ export async function checkinItemsParticipant(
   const updated = await eventRegistrationParticipantRepository.update(participantId, { checkedInAt });
 
   recordAttendanceInBackground(registration.eventId, registration.contactEmail, registration.memberId || null, checkedInAt, 'recordAttendance failed after check-in');
+  sendCheckinFieldsEmailInBackground(registration, [updated]);
 
   logActivity({
     userEmail: registration.contactEmail,
@@ -1495,6 +1549,47 @@ export async function checkinItemsParticipant(
   });
 
   return updated;
+}
+
+// Staff-only, freeform per-student data (room number, bus number, ...) —
+// deliberately not validated against any fixed shape, so a new field for a
+// different event never needs a code change here, just a new JSON key from
+// the admin UI.
+export async function updateItemsParticipantAssignedFields(
+  eventId: string,
+  registrationId: string,
+  participantId: string,
+  assignedFields: Record<string, unknown>,
+) {
+  const registration = await eventItemRegistrationRepository.findById(registrationId);
+  if (!registration || registration.eventId !== eventId) throw new NotFoundError('Registration');
+
+  const participant = await eventRegistrationParticipantRepository.findById(participantId);
+  if (!participant || participant.registrationId !== registrationId) throw new NotFoundError('Participant');
+
+  return eventRegistrationParticipantRepository.update(participantId, { assignedFields });
+}
+
+// Bulk variant for the Assigned Fields Sheet upload — one request for the
+// whole sheet instead of one PATCH per row, since a sizable event's roster
+// would otherwise fire enough requests in a few seconds to trip the per-IP
+// rate limiter in middleware.ts. Per-row failures (bad id, wrong event)
+// don't abort the rest of the sheet — collected and reported back instead.
+export async function bulkUpdateItemsParticipantAssignedFields(
+  eventId: string,
+  updates: { participantId: string; assignedFields: Record<string, unknown> }[],
+): Promise<{ updated: number; errors: { participantId: string; error: string }[] }> {
+  let updated = 0;
+  const errors: { participantId: string; error: string }[] = [];
+  for (const u of updates) {
+    const participant = await eventRegistrationParticipantRepository.findById(u.participantId);
+    if (!participant) { errors.push({ participantId: u.participantId, error: 'Participant not found' }); continue; }
+    const registration = await eventItemRegistrationRepository.findById(participant.registrationId);
+    if (!registration || registration.eventId !== eventId) { errors.push({ participantId: u.participantId, error: 'Participant not found' }); continue; }
+    await eventRegistrationParticipantRepository.update(u.participantId, { assignedFields: u.assignedFields });
+    updated++;
+  }
+  return { updated, errors };
 }
 
 /**
@@ -1548,7 +1643,7 @@ export async function checkinItemsParticipants(
   const settled = await Promise.allSettled(participantIds.map(async (participantId) => {
     const participant = await eventRegistrationParticipantRepository.findById(participantId);
     if (!participant || participant.registrationId !== registrationId) throw new NotFoundError('Participant');
-    if (participant.checkedInAt) return participant; // idempotent
+    if (participant.checkedInAt) return { participant, justCheckedIn: false };
 
     const updated = await eventRegistrationParticipantRepository.update(participantId, { checkedInAt });
 
@@ -1561,21 +1656,91 @@ export async function checkinItemsParticipants(
       description: 'Checked in for event',
     });
 
-    return updated;
+    return { participant: updated, justCheckedIn: true };
   }));
 
   const checkedIn: Record<string, string>[] = [];
+  // Only participants newly checked in by this call — excludes idempotent
+  // re-check-ins, so re-submitting the same batch never re-sends the fields
+  // email (see sendCheckinFieldsEmailInBackground).
+  const newlyCheckedIn: Record<string, string>[] = [];
   const failed: { participantId: string; error: string }[] = [];
   settled.forEach((result, i) => {
-    if (result.status === 'fulfilled') checkedIn.push(result.value);
-    else failed.push({ participantId: participantIds[i], error: result.reason instanceof Error ? result.reason.message : 'Failed to check in' });
+    if (result.status === 'fulfilled') {
+      checkedIn.push(result.value.participant);
+      if (result.value.justCheckedIn) newlyCheckedIn.push(result.value.participant);
+    } else {
+      failed.push({ participantId: participantIds[i], error: result.reason instanceof Error ? result.reason.message : 'Failed to check in' });
+    }
   });
 
   if (checkedIn.length > 0) {
     recordAttendanceInBackground(registration.eventId, registration.contactEmail, registration.memberId || null, checkedInAt, 'recordAttendance failed after batch check-in');
   }
+  if (newlyCheckedIn.length > 0) {
+    sendCheckinFieldsEmailInBackground(registration, newlyCheckedIn);
+  }
 
   return { checkedIn, failed };
+}
+
+// ========================================
+// Check-out
+// ========================================
+
+/**
+ * Parent/guardian checking out one or more already-checked-in kids on the
+ * same registration, from the event portal — only offered when
+ * Event.checkoutEnabled. No membership/payment gates here (those are
+ * check-in-time concerns); checking out is just recording that this
+ * specific attendee was picked up. A participant who was never checked in
+ * can't be checked out (nothing to pick up), and checking out twice is a
+ * no-op (idempotent), same convention as checkinItemsParticipants.
+ */
+export async function checkoutItemsParticipants(
+  eventId: string,
+  registrationId: string,
+  participantIds: string[],
+): Promise<{ checkedOut: Record<string, string>[]; failed: { participantId: string; error: string }[] }> {
+  if (participantIds.length === 0) return { checkedOut: [], failed: [] };
+
+  const [event, registration] = await Promise.all([
+    eventRepository.findById(eventId),
+    eventItemRegistrationRepository.findById(registrationId),
+  ]);
+  if (!registration || registration.eventId !== eventId) throw new NotFoundError('Registration');
+  if (!event || event.checkoutEnabled !== 'true') throw new CheckoutNotEnabledError();
+
+  const checkedOutAt = new Date().toISOString();
+
+  const settled = await Promise.allSettled(participantIds.map(async (participantId) => {
+    const participant = await eventRegistrationParticipantRepository.findById(participantId);
+    if (!participant || participant.registrationId !== registrationId) throw new NotFoundError('Participant');
+    if (!participant.checkedInAt) throw new Error('Not checked in yet');
+    if (participant.checkedOutAt) return participant; // idempotent
+
+    const updated = await eventRegistrationParticipantRepository.update(participantId, { checkedOutAt });
+
+    logActivity({
+      userEmail: registration.contactEmail,
+      action: 'update',
+      entityType: 'Check-out',
+      entityId: participantId,
+      entityLabel: participant.name || registration.contactName,
+      description: 'Checked out of event',
+    });
+
+    return updated;
+  }));
+
+  const checkedOut: Record<string, string>[] = [];
+  const failed: { participantId: string; error: string }[] = [];
+  settled.forEach((result, i) => {
+    if (result.status === 'fulfilled') checkedOut.push(result.value);
+    else failed.push({ participantId: participantIds[i], error: result.reason instanceof Error ? result.reason.message : 'Failed to check out' });
+  });
+
+  return { checkedOut, failed };
 }
 
 /**
@@ -1621,8 +1786,8 @@ export async function addWalkInAttendee(
     // Full current roster (including the walk-in just created above) so the
     // recomputed price reflects reality — never trust a stale stored
     // quantity counter when the authoritative roster is one query away.
-    const rosterNames = (await eventRegistrationParticipantRepository.findByRegistrationId(registrationId)).map((p) => p.name);
-    const newQuantity = rosterNames.filter((n) => n.trim()).length;
+    const roster = await eventRegistrationParticipantRepository.findByRegistrationId(registrationId);
+    const newQuantity = roster.filter((p) => p.name.trim()).length;
 
     let chargeableCount = newQuantity;
     if (gaItem.pricingMode === 'per_participant') {
@@ -1637,7 +1802,7 @@ export async function addWalkInAttendee(
             participantNames: parseSelectionParticipantNames(s.participantNames),
           })),
       );
-      chargeableCount = countUnwaivedRosterNames(rosterNames, waivedNames);
+      chargeableCount = countUnwaivedRosterNames(roster.map((p) => ({ name: p.name, age: p.age })), waivedNames, gaItem.chargeAboveAge);
     }
     const newPrice = computeSelectionPrice(gaItem, chargeableCount, isMember);
 
@@ -1758,6 +1923,62 @@ export async function createWalkInRegistration(eventId: string, input: {
 
   const record = await eventItemRegistrationRepository.findById(registration.id);
   return record ? { ...record, participants: await eventRegistrationParticipantRepository.findByRegistrationId(registration.id) } : record;
+}
+
+// ========================================
+// Activity-entry participant assigned fields
+// ========================================
+
+// Staff-only, freeform per-participant data scoped to ONE Activity entry
+// (competition room, score/percentile, ...) — see ItemConfig.participantFieldDefs.
+// Distinct from updateItemsParticipantAssignedFields (the General Attendance
+// roster's event-wide fields): an Activity participant has no stable DB row
+// of their own (they're a {name, fields} object inside this selection's
+// participantNames JSON array), so values live alongside that object
+// instead, keyed by array position.
+export async function updateItemSelectionParticipantAssignedFields(
+  eventId: string,
+  registrationId: string,
+  itemSelectionId: string,
+  participantIndex: number,
+  assignedFields: Record<string, unknown>,
+): Promise<Record<string, string>> {
+  const registration = await eventItemRegistrationRepository.findById(registrationId);
+  if (!registration || registration.eventId !== eventId) throw new NotFoundError('Registration');
+
+  const selection = await eventRegistrationItemSelectionRepository.findById(itemSelectionId);
+  if (!selection || selection.registrationId !== registrationId) throw new NotFoundError('Item selection');
+
+  let participants: { name: string; fields?: Record<string, string>; assignedFields?: Record<string, unknown> }[] = [];
+  try { participants = selection.participantNames ? JSON.parse(selection.participantNames) : []; } catch { /* ignore malformed */ }
+  if (participantIndex < 0 || participantIndex >= participants.length) throw new NotFoundError('Participant');
+
+  participants[participantIndex] = { ...participants[participantIndex], assignedFields };
+
+  return eventRegistrationItemSelectionRepository.update(itemSelectionId, { participantNames: participants });
+}
+
+// Bulk variant for the Activity Fields Sheet upload — one request for the
+// whole sheet instead of one PATCH per row, same reasoning as
+// bulkUpdateItemsParticipantAssignedFields (the GA-roster equivalent): a
+// sizable event's Activity rosters would otherwise fire enough requests in
+// a few seconds to trip the per-IP rate limiter in middleware.ts. Per-row
+// failures don't abort the rest of the sheet — collected and reported back.
+export async function bulkUpdateItemSelectionParticipantAssignedFields(
+  eventId: string,
+  updates: { registrationId: string; itemSelectionId: string; participantIndex: number; assignedFields: Record<string, unknown> }[],
+): Promise<{ updated: number; errors: { itemSelectionId: string; participantIndex: number; error: string }[] }> {
+  let updated = 0;
+  const errors: { itemSelectionId: string; participantIndex: number; error: string }[] = [];
+  for (const u of updates) {
+    try {
+      await updateItemSelectionParticipantAssignedFields(eventId, u.registrationId, u.itemSelectionId, u.participantIndex, u.assignedFields);
+      updated++;
+    } catch (e) {
+      errors.push({ itemSelectionId: u.itemSelectionId, participantIndex: u.participantIndex, error: e instanceof Error ? e.message : 'Failed to update' });
+    }
+  }
+  return { updated, errors };
 }
 
 // ========================================

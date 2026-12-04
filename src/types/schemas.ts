@@ -228,6 +228,7 @@ export const eventCreateSchema = z.object({
   category: z.string().default(''),
   pricingRules: z.string().default(''),
   formConfig: z.string().default(''),
+  participantFields: z.string().default(''),
   activities: z.string().default(''),
   activityPricingMode: z.string().default(''),
   guestPolicy: z.string().default(''),
@@ -242,6 +243,7 @@ export const eventCreateSchema = z.object({
   selfServiceEditEnabled: z.string().default('false'),
   selfServiceCancelEnabled: z.string().default('false'),
   cancelRefundEnabled: z.string().default('false'),
+  checkoutEnabled: z.string().default('false'),
   registrationModel: z.enum(['legacy', 'items']).default('legacy'),
   items: z.string().default(''),
 });
@@ -372,6 +374,44 @@ export const itemsCheckinSchema = z.object({
   membershipRenewal: itemsMembershipRenewalSchema.optional(),
 });
 
+// Freeform — intentionally not a fixed shape, see updateItemsParticipantAssignedFields.
+export const itemsParticipantAssignedFieldsSchema = z.object({
+  assignedFields: z.record(z.string(), z.unknown()),
+});
+
+// One Activity entry's named participant, identified by array position (see
+// updateItemSelectionParticipantAssignedFields — an Activity participant has
+// no stable DB row of their own to key by id).
+export const itemSelectionParticipantAssignedFieldsSchema = z.object({
+  participantIndex: z.number().int().min(0),
+  assignedFields: z.record(z.string(), z.unknown()),
+});
+
+// Bulk variant — the Activity Fields Sheet download/upload round-trip in
+// ItemsEventDetail.tsx, same rate-limit reasoning as
+// itemsParticipantsAssignedFieldsBulkSchema below. registrationId is
+// included per-row (not just itemSelectionId) so the service can verify
+// ownership without a lookup roundtrip per update.
+export const itemSelectionParticipantsAssignedFieldsBulkSchema = z.object({
+  updates: z.array(z.object({
+    registrationId: z.string().min(1),
+    itemSelectionId: z.string().min(1),
+    participantIndex: z.number().int().min(0),
+    assignedFields: z.record(z.string(), z.unknown()),
+  })).min(1).max(2000),
+});
+
+// Bulk variant — the Assigned Fields Sheet download/upload round-trip in
+// ItemsEventDetail.tsx re-uploads one row per participant in a single
+// request, so a large event's sheet doesn't fire hundreds of individual
+// PATCHes (and trip the per-IP rate limiter in middleware.ts).
+export const itemsParticipantsAssignedFieldsBulkSchema = z.object({
+  updates: z.array(z.object({
+    participantId: z.string().min(1),
+    assignedFields: z.record(z.string(), z.unknown()),
+  })).min(1).max(2000),
+});
+
 // Covers a pre-registered-but-unpaid registration's own outstanding balance
 // at check-in — distinct from itemsMembershipRenewalSchema, which covers an
 // expired member's renewal fee. See CheckinPaymentInput/PaymentRequiredError
@@ -388,6 +428,13 @@ export const itemsCheckinBatchSchema = z.object({
   participantIds: z.array(z.string().min(1)).min(1, 'At least one attendee is required'),
   membershipRenewal: itemsMembershipRenewalSchema.optional(),
   payment: itemsCheckinPaymentSchema.optional(),
+});
+
+// Parent/guardian checking out one or more already-checked-in kids on the
+// same registration — see checkoutItemsParticipants. Only offered when
+// Event.checkoutEnabled.
+export const itemsCheckoutBatchSchema = z.object({
+  participantIds: z.array(z.string().min(1)).min(1, 'At least one attendee is required'),
 });
 
 export const itemsCancelSelectionSchema = z.object({

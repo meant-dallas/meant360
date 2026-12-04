@@ -27,7 +27,10 @@ interface DataTableProps<T> {
 
 type SortDir = 'asc' | 'desc' | null;
 
-const SortIcon = ({ dir }: { dir: SortDir }) => (
+// Exported so other hand-rolled tables (e.g. ItemsEventDetail's Participants
+// table, which needs grouped multi-row headers DataTable doesn't support)
+// can show the same sort affordance instead of reinventing it.
+export const SortIcon = ({ dir }: { dir: SortDir }) => (
   <svg className="inline w-3 h-3 ml-1" viewBox="0 0 10 14" fill="none">
     <path d="M5 0L9 5H1L5 0Z" fill={dir === 'asc' ? 'currentColor' : 'currentColor'} opacity={dir === 'asc' ? 1 : 0.25} />
     <path d="M5 14L1 9H9L5 14Z" fill={dir === 'desc' ? 'currentColor' : 'currentColor'} opacity={dir === 'desc' ? 1 : 0.25} />
