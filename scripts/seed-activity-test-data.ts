@@ -46,6 +46,7 @@ async function seedItemsEvent() {
     await prisma.eventRegistrationParticipant.deleteMany({ where: { registration: { eventId: existing.id } } });
     await prisma.eventItemRegistration.deleteMany({ where: { eventId: existing.id } });
     await prisma.registrationLedgerEntry.deleteMany({ where: { eventId: existing.id } });
+    await prisma.eventAttendance.deleteMany({ where: { eventId: existing.id } });
     await prisma.event.delete({ where: { id: existing.id } });
   }
 
