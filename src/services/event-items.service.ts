@@ -80,6 +80,13 @@ export class PaymentRequiredError extends Error {
   }
 }
 
+export class ActivitySelectionMissingError extends Error {
+  constructor() {
+    super('No Activity has been selected for this registration. Please edit the registration to select one before checking in.');
+    this.name = 'ActivitySelectionMissingError';
+  }
+}
+
 export class GuestEmailDomainNotAllowedError extends Error {
   constructor(allowedDomains: string[]) {
     super(`This event only accepts guest registrations from ${allowedDomains.join(', ')} email addresses.`);
@@ -112,6 +119,13 @@ export class RegistrationCancelledError extends Error {
   constructor() {
     super('This registration has been cancelled.');
     this.name = 'RegistrationCancelledError';
+  }
+}
+
+export class WalkInNotAllowedError extends Error {
+  constructor() {
+    super('Walk-in check-in is not allowed for this event — pre-registration is required. Please contact the committee for assistance.');
+    this.name = 'WalkInNotAllowedError';
   }
 }
 
@@ -226,6 +240,7 @@ export async function getItemsEventPublicDetail(eventId: string) {
     maxAttendeesPerRegistration: catalog.maxAttendeesPerRegistration ?? null,
     allowGuests: catalog.allowGuests,
     activitySelectionRequired: !!catalog.activitySelectionRequired,
+    requirePreRegistration: event.requirePreRegistration === 'true',
     discountRules: {
       siblingDiscount: catalog.siblingDiscount,
       multiEventDiscount: catalog.multiEventDiscount,
@@ -1604,7 +1619,7 @@ export async function bulkUpdateItemsParticipantAssignedFields(
 export async function checkinItemsParticipants(
   registrationId: string,
   participantIds: string[],
-  opts: { membershipRenewal?: MembershipRenewalInput; skipMembershipCheck?: boolean; skipPaymentCheck?: boolean; payment?: CheckinPaymentInput } = {},
+  opts: { membershipRenewal?: MembershipRenewalInput; skipMembershipCheck?: boolean; skipPaymentCheck?: boolean; skipActivityCheck?: boolean; payment?: CheckinPaymentInput } = {},
 ): Promise<{ checkedIn: Record<string, string>[]; failed: { participantId: string; error: string }[] }> {
   if (participantIds.length === 0) return { checkedIn: [], failed: [] };
 
@@ -1635,6 +1650,29 @@ export async function checkinItemsParticipants(
         method: opts.payment.paymentMethod,
         transactionId: opts.payment.transactionId,
       });
+    }
+  }
+
+  // GA-only registrations (no real Activity picked — see
+  // ActivitySelectionRequiredError) can still have totalPrice = 0, so the
+  // payment gate above never catches them. skipActivityCheck is staff-only,
+  // same bypass philosophy as skipPaymentCheck just above — front-desk
+  // staff can see the registration and decide, self-service check-in can't.
+  if (!opts.skipActivityCheck) {
+    const event = await eventRepository.findById(registration.eventId);
+    const catalog = event ? parseItemCatalog(event.items) : null;
+    if (catalog?.activitySelectionRequired) {
+      const isMember = !!registration.memberId;
+      const hasEnabledActivityItem = catalog.items.some(
+        (it) => it.isActivity && it.enabled && (isMember ? it.visibleToMembers !== false : it.visibleToGuests !== false),
+      );
+      if (hasEnabledActivityItem) {
+        const activeSelections = (await eventRegistrationItemSelectionRepository.findByRegistrationId(registrationId))
+          .filter((s) => s.status !== 'cancelled');
+        const itemsById = new Map(catalog.items.map((it) => [it.id, it]));
+        const hasActivitySelection = activeSelections.some((s) => itemsById.get(s.itemId)?.isActivity);
+        if (!hasActivitySelection) throw new ActivitySelectionMissingError();
+      }
     }
   }
 
@@ -1881,6 +1919,7 @@ export async function createWalkInRegistration(eventId: string, input: {
   membershipRenewal?: MembershipRenewalInput;
 }) {
   const event = await requireItemsEvent(eventId);
+  if (event.requirePreRegistration === 'true') throw new WalkInNotAllowedError();
   const catalog = parseItemCatalog(event.items);
   const gaItem = catalog.items.find((it) => it.isGeneralAttendance && it.enabled);
   const contactName = input.participants[0]?.name || '';

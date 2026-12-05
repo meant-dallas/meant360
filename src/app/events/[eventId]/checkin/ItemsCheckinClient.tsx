@@ -82,6 +82,7 @@ function formatAssignedFields(json: string | undefined, defs: ParticipantFieldCo
 }
 
 interface ItemSelection {
+  itemId: string;
   itemName: string;
   quantity: string;
   priceCharged: string;
@@ -103,6 +104,16 @@ interface ItemsCheckinClientProps {
   event: { name: string; date: string; categoryLogoUrl?: string; categoryBgColor?: string; participantFields?: ParticipantFieldConfig[] };
   terminology: ItemsTerminology;
   items: ItemWithCapacity[];
+  // Admin opt-in (items-config page) — mirrors ItemsRegisterClient's own
+  // prop of the same name. Governs whether an existing (pre-registered)
+  // registration missing a real Activity selection blocks self-service
+  // check-in — independent of walkInActivitySelectionMissing below, which
+  // always applies to brand-new walk-ins regardless of this toggle.
+  activitySelectionRequired: boolean;
+  // Blocks the "Check In as Walk-in" path entirely when no pre-existing
+  // registration was found — mirrors Event.requirePreRegistration's
+  // service-side gate on createWalkInRegistration.
+  requirePreRegistration: boolean;
   // Sibling/multi-event/early-bird rules — needed so a walk-in's Activity
   // entries price identically to the same picks made ahead of time (see
   // calculateItemsPrice below).
@@ -130,8 +141,13 @@ interface LookupData {
   currentMembershipLevel?: string;
 }
 
-export default function ItemsCheckinClient({ eventId, event, terminology, items, discountRules, paymentConfig, feeSettings, remainingTotalActivitySlots = null, maxTotalActivitySlots = null, membershipTypes }: ItemsCheckinClientProps) {
+export default function ItemsCheckinClient({ eventId, event, terminology, items, activitySelectionRequired, requirePreRegistration, discountRules, paymentConfig, feeSettings, remainingTotalActivitySlots = null, maxTotalActivitySlots = null, membershipTypes }: ItemsCheckinClientProps) {
   const { data: session } = useSession();
+  // Staff can already see the registration's status and decide — same
+  // bypass philosophy as the server-side skipPaymentCheck/skipActivityCheck
+  // for admin/committee, applied here so the UI doesn't block their own view.
+  const checkinRole = (session?.user as Record<string, unknown> | undefined)?.role as string | undefined;
+  const isAdminOrCommitteeClient = checkinRole === 'admin' || checkinRole === 'committee';
   const router = useRouter();
   const [step, setStep] = useState<Step>('identify');
   const [email, setEmail] = useState('');
@@ -414,6 +430,19 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
   const registrationOutstandingBalance = registration && !pendingRegistrationPayment && registration.paymentStatus !== 'paid'
     ? parseAmount(registration.totalPrice)
     : 0;
+
+  // A pre-fix (GA-only) registration can have totalPrice = 0, so the
+  // balance check above never catches it — same gap the server's
+  // ActivitySelectionMissingError closes. Staff aren't blocked (they can
+  // already see this and decide), mirroring the server-side bypass.
+  const registrationMissingActivity = !!registration && activitySelectionRequired && !isAdminOrCommitteeClient && (() => {
+    const hasEnabledActivityItem = items.some(
+      (i) => i.isActivity && i.enabled && (isMember ? i.visibleToMembers !== false : i.visibleToGuests !== false),
+    );
+    if (!hasEnabledActivityItem) return false;
+    const activeSelections = (registration.itemSelections || []).filter((s) => s.status !== 'cancelled');
+    return !activeSelections.some((s) => items.find((i) => i.id === s.itemId)?.isActivity);
+  })();
 
   // Landed here by the NextAuth Google-fallback redirect (see auth.ts's
   // signIn callback) — an OTP for this email was already sent server-side,
@@ -1017,9 +1046,18 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
               <div className="ml-auto shrink-0"><StatusBadge tone="slate">Walk-in — Not Registered</StatusBadge></div>
             </div>
             <p className="text-sm text-slate-700 mt-3">We couldn&apos;t find a registration for {email} at this event.</p>
-            <p className="text-xs text-slate-500 mt-1">Walking in without registering ahead of time? Fill in who&apos;s attending below and we&apos;ll check you in now.</p>
+            <p className="text-xs text-slate-500 mt-1">
+              {requirePreRegistration
+                ? 'Pre-registration is required for this event — walk-in check-in is not available. Please contact the committee for assistance.'
+                : "Walking in without registering ahead of time? Fill in who's attending below and we'll check you in now."}
+            </p>
           </div>
 
+          {requirePreRegistration ? (
+            <button onClick={() => { setStep('identify'); setEmail(''); setNewWalkInError(''); setWalkInEntries({}); setWalkInItemFieldValues({}); setWalkInItemFieldErrors({}); }} className="text-xs text-slate-500 hover:text-slate-700 w-full text-center">
+              ← Use a different email
+            </button>
+          ) : (<>
           {requiresRenewalNow && selectedMembershipType && (
             <div className="bg-amber-50 rounded-2xl p-4 border border-amber-200 flex items-center justify-between gap-3">
               <div>
@@ -1147,6 +1185,7 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
           <button onClick={() => { setStep('identify'); setEmail(''); setNewWalkInError(''); setWalkInEntries({}); setWalkInItemFieldValues({}); setWalkInItemFieldErrors({}); }} className="text-xs text-slate-500 hover:text-slate-700 w-full text-center">
             ← Use a different email
           </button>
+          </>)}
         </div>
       )}
 
@@ -1281,6 +1320,18 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
             <span className="text-sm font-bold text-slate-900 font-mono tabular-nums shrink-0">{formatCurrency(registrationOutstandingBalance)}</span>
           </div>
         )}
+        {registrationMissingActivity && (
+          <div className="bg-amber-50 rounded-2xl p-4 border border-amber-200 flex items-start gap-3">
+            <HiOutlineExclamationTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-semibold text-slate-900">No {terminology.activityNoun} Selected</p>
+              <p className="text-xs text-slate-500">
+                This registration hasn&apos;t picked a required {terminology.activityNoun.toLowerCase()}. Edit the registration at{' '}
+                <a href={`/events/${eventId}/register`} className="underline">the registration page</a> before checking in.
+              </p>
+            </div>
+          </div>
+        )}
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
           <div className={`px-4 py-3 border-b border-dashed ${allCheckedIn ? 'bg-green-50 border-green-200' : 'border-slate-200'}`}>
             <p className="text-sm font-semibold text-slate-900">{registration.contactName}</p>
@@ -1390,16 +1441,18 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
           <div className="px-4 py-3 border-t border-slate-100">
             <button
               onClick={handleCompleteCheckin}
-              disabled={!checkinAllowedToday || completingCheckin || selectedForCheckin.size === 0}
+              disabled={!checkinAllowedToday || completingCheckin || selectedForCheckin.size === 0 || registrationMissingActivity}
               className="btn-primary w-full disabled:opacity-50"
             >
               {!checkinAllowedToday
                 ? `Check-in opens ${formatDate(event.date)}`
-                : completingCheckin
-                  ? 'Checking in…'
-                  : (requiresRenewalNow || registrationOutstandingBalance > 0)
-                    ? 'Continue to Payment'
-                    : `Complete Check-In (${selectedForCheckin.size})`}
+                : registrationMissingActivity
+                  ? `Select a ${terminology.activityNoun} First`
+                  : completingCheckin
+                    ? 'Checking in…'
+                    : (requiresRenewalNow || registrationOutstandingBalance > 0)
+                      ? 'Continue to Payment'
+                      : `Complete Check-In (${selectedForCheckin.size})`}
             </button>
           </div>
         </div>

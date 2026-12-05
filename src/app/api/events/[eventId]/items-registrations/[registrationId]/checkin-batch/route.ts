@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { jsonResponse, errorResponse, validateBody, isRegistrationOwnerOrStaff, getSessionRole } from '@/lib/api-helpers';
 import { itemsCheckinBatchSchema } from '@/types/schemas';
-import { checkinItemsParticipants, MembershipRenewalRequiredError, PaymentRequiredError } from '@/services/event-items.service';
+import { checkinItemsParticipants, MembershipRenewalRequiredError, PaymentRequiredError, ActivitySelectionMissingError } from '@/services/event-items.service';
 import { eventItemRegistrationRepository } from '@/repositories';
 import { NotFoundError } from '@/services/crud.service';
 
@@ -35,12 +35,14 @@ export async function POST(
       payment: validated.payment,
       skipMembershipCheck: isAdminOrCommittee,
       skipPaymentCheck: isAdminOrCommittee,
+      skipActivityCheck: isAdminOrCommittee,
     });
     return jsonResponse(result);
   } catch (error) {
     if (error instanceof NotFoundError) return errorResponse(error.message, 404);
     if (error instanceof MembershipRenewalRequiredError) return errorResponse(error.message, 402);
     if (error instanceof PaymentRequiredError) return errorResponse(error.message, 402);
+    if (error instanceof ActivitySelectionMissingError) return errorResponse(error.message, 400);
     console.error('POST /api/events/[eventId]/items-registrations/[registrationId]/checkin-batch error:', error);
     return errorResponse('Failed to check in', 500, error);
   }
