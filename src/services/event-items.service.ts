@@ -129,6 +129,13 @@ export class WalkInNotAllowedError extends Error {
   }
 }
 
+export class WalkInActivityRequiredError extends Error {
+  constructor() {
+    super('Please select at least one Activity before checking in as a walk-in.');
+    this.name = 'WalkInActivityRequiredError';
+  }
+}
+
 export async function requireItemsEvent(eventId: string) {
   const event = await eventRepository.findById(eventId);
   if (!event || event.registrationModel !== 'items' || event.deletedAt) throw new NotFoundError('Event');
@@ -1923,6 +1930,23 @@ export async function createWalkInRegistration(eventId: string, input: {
   const catalog = parseItemCatalog(event.items);
   const gaItem = catalog.items.find((it) => it.isGeneralAttendance && it.enabled);
   const contactName = input.participants[0]?.name || '';
+
+  // A walk-in must pick at least one real Activity whenever this event
+  // offers one — otherwise staff could collect only the (often free/cheap)
+  // General Attendance fee and never charge for the Activity the person
+  // actually came for. Enforced client-side already (walkInActivitySelectionMissing
+  // in ItemsCheckinClient.tsx), independent of catalog.activitySelectionRequired
+  // (which only governs the full ahead-of-time register flow) — this is the
+  // server-side backstop for a direct API call that skips the UI.
+  const isWalkInMember = !!input.memberId;
+  const hasEnabledActivityItemForWalkIn = catalog.items.some(
+    (it) => it.isActivity && it.enabled && (isWalkInMember ? it.visibleToMembers !== false : it.visibleToGuests !== false),
+  );
+  if (hasEnabledActivityItemForWalkIn) {
+    const itemsById = new Map(catalog.items.map((it) => [it.id, it]));
+    const hasActivitySelection = (input.itemSelections || []).some((s) => itemsById.get(s.itemId)?.isActivity);
+    if (!hasActivitySelection) throw new WalkInActivityRequiredError();
+  }
 
   const registration = await createItemsRegistration(eventId, {
     memberId: input.memberId || '',

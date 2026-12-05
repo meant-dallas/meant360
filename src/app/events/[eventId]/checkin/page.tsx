@@ -44,6 +44,7 @@ export default async function CheckinPage({ params }: PageProps) {
         items={itemsDetail.items}
         activitySelectionRequired={itemsDetail.activitySelectionRequired}
         requirePreRegistration={itemsDetail.requirePreRegistration}
+        selfServiceEditEnabled={itemsDetail.event.selfServiceEditEnabled}
         discountRules={itemsDetail.discountRules}
         remainingTotalActivitySlots={itemsDetail.remainingTotalActivitySlots}
         maxTotalActivitySlots={itemsDetail.maxTotalActivitySlots}
