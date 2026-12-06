@@ -1163,24 +1163,26 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
       const json = await res.json();
       if (json.success) {
         toast.success(`${terminology.activityNoun} added`);
+        // updateItemsRegistration replaces participant rows wholesale (new
+        // ids every time, even when the roster itself didn't change) — a
+        // local merge keeping the old participant ids would leave
+        // selectedForCheckin/registration pointing at now-deleted rows, so
+        // Complete Check-In would fail with "Participant not found" right
+        // after a save. Use the authoritative post-save participants/item
+        // selections the PATCH response now returns instead of guessing.
+        const updatedParticipants: Participant[] = json.data.participants;
         setRegistration((r) => r && ({
           ...r,
           totalPrice: json.data.registration.totalPrice,
           paymentStatus: json.data.registration.paymentStatus,
           paymentMethod: json.data.registration.paymentMethod,
-          itemSelections: [
-            ...existingActiveSelections,
-            ...addActivityLineItems.map(({ item, entry, entryType, price }) => ({
-              itemId: item.id,
-              itemName: `${item.name} (${entryType.label})`,
-              quantity: String(entry.participants.filter((p) => p.name.trim()).length || 1),
-              priceCharged: String(price),
-              status: 'active',
-              entryTypeKey: entry.entryTypeKey,
-              participantNames: JSON.stringify(entry.participants.filter((p) => p.name.trim()).map((p) => ({ name: p.name, fields: p.fieldValues }))),
-            })),
-          ],
+          participants: updatedParticipants,
+          itemSelections: json.data.itemSelections,
         }));
+        // Same "default every not-yet-checked-in attendee to selected" rule
+        // continueAfterLookup uses on initial load — the old selection set
+        // only ever referenced ids that no longer exist after the replace.
+        setSelectedForCheckin(new Set(updatedParticipants.filter((p) => !p.checkedInAt).map((p) => p.id)));
         setAddActivityEntries({});
         setAddActivityItemFieldValues({});
         setAddActivityItemFieldErrors({});

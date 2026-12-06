@@ -1223,8 +1223,13 @@ export async function updateItemsRegistration(
   for (const sel of oldActiveSelections) {
     await eventRegistrationItemSelectionRepository.update(sel.id, { status: 'cancelled', cancelledAt: now });
   }
+  // Captured so the response can hand the caller the authoritative,
+  // freshly-assigned ids below — these rows are brand new (old ones were
+  // just cancelled above), so any id a caller already had in hand for this
+  // registration's item selections is now stale.
+  const createdItemSelections = [];
   for (const sel of resolvedSelections) {
-    await eventRegistrationItemSelectionRepository.create({
+    createdItemSelections.push(await eventRegistrationItemSelectionRepository.create({
       registrationId,
       itemId: sel.item.id,
       itemName: sel.item.name,
@@ -1233,16 +1238,22 @@ export async function updateItemsRegistration(
       customFieldResponses: (sel.customFieldResponses ?? {}) as Prisma.InputJsonValue,
       entryTypeKey: sel.entryTypeKey || '',
       participantNames: sel.participants ?? undefined,
-    });
+    }));
   }
 
   // Replace participants wholesale — editing doesn't try to preserve
-  // check-in state across a full attendee-list swap.
+  // check-in state across a full attendee-list swap. Captured for the same
+  // reason as createdItemSelections above: a caller holding this
+  // registration's OLD participant ids (e.g. mid check-in) needs the new
+  // ones back, or a subsequent action naming one by id (check-in, "already
+  // selected" state) fails with "Participant not found" against a row that
+  // no longer exists.
   await prisma.eventRegistrationParticipant.deleteMany({ where: { registrationId } });
+  const createdParticipants = [];
   for (const p of input.participants) {
-    await prisma.eventRegistrationParticipant.create({
-      data: { registrationId, name: p.name, age: p.age || '', isParticipant: p.isParticipant ?? false },
-    });
+    createdParticipants.push(await eventRegistrationParticipantRepository.create({
+      registrationId, name: p.name, age: p.age || '', isParticipant: p.isParticipant ?? false,
+    }));
   }
 
   const updateData: Record<string, unknown> = {
@@ -1386,7 +1397,7 @@ export async function updateItemsRegistration(
     registrationId,
   });
 
-  return { registration: updated, refundOutcome };
+  return { registration: updated, participants: createdParticipants, itemSelections: createdItemSelections, refundOutcome };
 }
 
 export async function getItemsRegistrationsForEvent(eventId: string) {
