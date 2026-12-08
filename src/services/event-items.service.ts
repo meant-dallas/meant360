@@ -1501,6 +1501,29 @@ async function resolveRegistrationForCheckin(
   return registration;
 }
 
+// GA-only registrations (no real Activity picked — see
+// ActivitySelectionMissingError) can still have totalPrice = 0, so the
+// payment gate doesn't catch them. Shared by both the single and batch
+// check-in paths so a self-service check-in can't skip this by hitting the
+// single-participant endpoint instead of checkin-batch.
+async function assertRequiredActivitySelected(registration: Record<string, string>): Promise<void> {
+  const event = await eventRepository.findById(registration.eventId);
+  const catalog = event ? parseItemCatalog(event.items) : null;
+  if (!catalog?.activitySelectionRequired) return;
+
+  const isMember = !!registration.memberId;
+  const hasEnabledActivityItem = catalog.items.some(
+    (it) => it.isActivity && it.enabled && (isMember ? it.visibleToMembers !== false : it.visibleToGuests !== false),
+  );
+  if (!hasEnabledActivityItem) return;
+
+  const activeSelections = (await eventRegistrationItemSelectionRepository.findByRegistrationId(registration.id))
+    .filter((s) => s.status !== 'cancelled');
+  const itemsById = new Map(catalog.items.map((it) => [it.id, it]));
+  const hasActivitySelection = activeSelections.some((s) => itemsById.get(s.itemId)?.isActivity);
+  if (!hasActivitySelection) throw new ActivitySelectionMissingError();
+}
+
 // recordAttendance (event-engagement/points bookkeeping, keyed by the
 // registrant's own email — not per named participant) and logActivity (the
 // audit log) never gate the check-in itself; nothing downstream needs
@@ -1554,7 +1577,7 @@ function sendCheckinFieldsEmailInBackground(registration: Record<string, string>
 export async function checkinItemsParticipant(
   registrationId: string,
   participantId: string,
-  opts: { membershipRenewal?: MembershipRenewalInput; skipMembershipCheck?: boolean } = {},
+  opts: { membershipRenewal?: MembershipRenewalInput; skipMembershipCheck?: boolean; skipActivityCheck?: boolean } = {},
 ) {
   // Independent of each other — no reason to wait on the registration/
   // membership gate before even looking up the participant.
@@ -1563,6 +1586,8 @@ export async function checkinItemsParticipant(
     eventRegistrationParticipantRepository.findById(participantId),
   ]);
   if (!participant || participant.registrationId !== registrationId) throw new NotFoundError('Participant');
+
+  if (!opts.skipActivityCheck) await assertRequiredActivitySelected(registration);
 
   if (participant.checkedInAt) return participant; // idempotent
 
@@ -1671,28 +1696,10 @@ export async function checkinItemsParticipants(
     }
   }
 
-  // GA-only registrations (no real Activity picked — see
-  // ActivitySelectionRequiredError) can still have totalPrice = 0, so the
-  // payment gate above never catches them. skipActivityCheck is staff-only,
-  // same bypass philosophy as skipPaymentCheck just above — front-desk
-  // staff can see the registration and decide, self-service check-in can't.
-  if (!opts.skipActivityCheck) {
-    const event = await eventRepository.findById(registration.eventId);
-    const catalog = event ? parseItemCatalog(event.items) : null;
-    if (catalog?.activitySelectionRequired) {
-      const isMember = !!registration.memberId;
-      const hasEnabledActivityItem = catalog.items.some(
-        (it) => it.isActivity && it.enabled && (isMember ? it.visibleToMembers !== false : it.visibleToGuests !== false),
-      );
-      if (hasEnabledActivityItem) {
-        const activeSelections = (await eventRegistrationItemSelectionRepository.findByRegistrationId(registrationId))
-          .filter((s) => s.status !== 'cancelled');
-        const itemsById = new Map(catalog.items.map((it) => [it.id, it]));
-        const hasActivitySelection = activeSelections.some((s) => itemsById.get(s.itemId)?.isActivity);
-        if (!hasActivitySelection) throw new ActivitySelectionMissingError();
-      }
-    }
-  }
+  // skipActivityCheck is staff-only, same bypass philosophy as
+  // skipPaymentCheck just above — front-desk staff can see the registration
+  // and decide, self-service check-in can't.
+  if (!opts.skipActivityCheck) await assertRequiredActivitySelected(registration);
 
   const checkedInAt = new Date().toISOString();
 

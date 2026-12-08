@@ -1179,13 +1179,59 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
           participants: updatedParticipants,
           itemSelections: json.data.itemSelections,
         }));
-        // Same "default every not-yet-checked-in attendee to selected" rule
-        // continueAfterLookup uses on initial load — the old selection set
-        // only ever referenced ids that no longer exist after the replace.
-        setSelectedForCheckin(new Set(updatedParticipants.filter((p) => !p.checkedInAt).map((p) => p.id)));
+        // The roster itself didn't change here, only its ids did (see
+        // comment above) — remap the old selection by name rather than
+        // defaulting everyone back to selected, so a no-show staff had
+        // already unchecked doesn't silently get re-selected. Any name with
+        // no prior match (shouldn't happen for this flow) falls back to the
+        // original "not yet checked in" default.
+        const previousByName = new Map(registration.participants.map((p) => [p.name, p.id]));
+        const nextSelectedIds = updatedParticipants
+          .filter((p) => !p.checkedInAt)
+          .filter((p) => {
+            const prevId = previousByName.get(p.name);
+            return prevId ? selectedForCheckin.has(prevId) : true;
+          })
+          .map((p) => p.id);
+        setSelectedForCheckin(new Set(nextSelectedIds));
         setAddActivityEntries({});
         setAddActivityItemFieldValues({});
         setAddActivityItemFieldErrors({});
+
+        // The whole point of picking an Activity here was to finish
+        // checking in — don't make staff click Save then separately click
+        // Complete Check-In for the same attendee. Uses the ids/payment
+        // status just computed above directly (not component state, which
+        // hasn't re-rendered yet) so this can't race the state updates just
+        // above. Falls back to leaving the Complete Check-In button in place
+        // if this second call fails for any reason (e.g. the registration
+        // still owes money for something unrelated to this Activity).
+        if (nextSelectedIds.length > 0) {
+          try {
+            const checkinRes = await fetchWithTimeout(`/api/events/${eventId}/items-registrations/${registration.id}/checkin-batch`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ participantIds: nextSelectedIds }),
+            }, 30000);
+            const checkinJson = await checkinRes.json();
+            if (checkinJson.success) {
+              const checkedIn = checkinJson.data.checkedIn as { id: string; checkedInAt: string }[];
+              const failed = checkinJson.data.failed as { participantId: string; error: string }[];
+              if (failed.length === 0) {
+                toast.success(checkedIn.length === 1 ? 'Checked in' : `${checkedIn.length} checked in`);
+                router.push(`/events/${eventId}/event-portal`);
+                return;
+              }
+              // Partial failure — reflect what did succeed and leave only
+              // the failures selected, same as the manual Complete Check-In
+              // button's own partial-failure handling.
+              const checkedInById = new Map(checkedIn.map((p) => [p.id, p.checkedInAt]));
+              setRegistration((r) => r && ({ ...r, participants: r.participants.map((p) => (checkedInById.has(p.id) ? { ...p, checkedInAt: checkedInById.get(p.id)! } : p)) }));
+              setSelectedForCheckin(new Set(failed.map((f) => f.participantId)));
+              toast.error(`${checkedIn.length} checked in, ${failed.length} failed`);
+            }
+          } catch { /* fall back to the manual Complete Check-In button below */ }
+        }
       } else {
         setAddActivityError(json.error || 'Failed to save');
       }
