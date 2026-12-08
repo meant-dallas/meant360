@@ -42,6 +42,9 @@ export default async function CheckinPage({ params }: PageProps) {
         event={itemsDetail.event}
         terminology={itemsDetail.terminology}
         items={itemsDetail.items}
+        activitySelectionRequired={itemsDetail.activitySelectionRequired}
+        requirePreRegistration={itemsDetail.requirePreRegistration}
+        selfServiceEditEnabled={itemsDetail.event.selfServiceEditEnabled}
         discountRules={itemsDetail.discountRules}
         remainingTotalActivitySlots={itemsDetail.remainingTotalActivitySlots}
         maxTotalActivitySlots={itemsDetail.maxTotalActivitySlots}
@@ -77,6 +80,7 @@ export default async function CheckinPage({ params }: PageProps) {
         capacityMode: event.capacityMode,
         activities: event.activities,
         activityPricingMode: event.activityPricingMode,
+        requirePreRegistration: event.requirePreRegistration,
       }}
       feeSettings={publicSettings.feeSettings}
     />

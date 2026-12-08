@@ -244,6 +244,7 @@ export const eventCreateSchema = z.object({
   selfServiceCancelEnabled: z.string().default('false'),
   cancelRefundEnabled: z.string().default('false'),
   checkoutEnabled: z.string().default('false'),
+  requirePreRegistration: z.string().default('false'),
   registrationModel: z.enum(['legacy', 'items']).default('legacy'),
   items: z.string().default(''),
 });

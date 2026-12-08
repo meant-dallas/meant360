@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { jsonResponse, errorResponse, validateBody, isRegistrationOwnerOrStaff, getSessionRole } from '@/lib/api-helpers';
 import { itemsCheckinSchema } from '@/types/schemas';
-import { checkinItemsParticipant, MembershipRenewalRequiredError } from '@/services/event-items.service';
+import { checkinItemsParticipant, MembershipRenewalRequiredError, ActivitySelectionMissingError } from '@/services/event-items.service';
 import { eventItemRegistrationRepository } from '@/repositories';
 import { NotFoundError } from '@/services/crud.service';
 
@@ -35,11 +35,13 @@ export async function POST(
     const record = await checkinItemsParticipant(params.registrationId, validated.participantId, {
       membershipRenewal: validated.membershipRenewal,
       skipMembershipCheck: isAdminOrCommittee,
+      skipActivityCheck: isAdminOrCommittee,
     });
     return jsonResponse(record);
   } catch (error) {
     if (error instanceof NotFoundError) return errorResponse(error.message, 404);
     if (error instanceof MembershipRenewalRequiredError) return errorResponse(error.message, 402);
+    if (error instanceof ActivitySelectionMissingError) return errorResponse(error.message, 400);
     console.error('POST /api/events/[eventId]/items-registrations/[registrationId]/checkin error:', error);
     return errorResponse('Failed to check in', 500, error);
   }
