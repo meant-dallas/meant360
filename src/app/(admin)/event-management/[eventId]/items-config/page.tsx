@@ -29,6 +29,7 @@ interface EventForm {
   selfServiceCancelEnabled: string;
   cancelRefundEnabled: string;
   checkoutEnabled: string;
+  allowWalkInCheckin: string;
 }
 
 // Every items-model event needs exactly one General Attendance item — seeded
@@ -69,6 +70,7 @@ const emptyForm: EventForm = {
   selfServiceCancelEnabled: 'false',
   cancelRefundEnabled: 'false',
   checkoutEnabled: 'false',
+  allowWalkInCheckin: 'true',
 };
 
 export default function ItemsEventConfigPage() {
@@ -120,6 +122,7 @@ export default function ItemsEventConfigPage() {
           selfServiceCancelEnabled: event.selfServiceCancelEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
           cancelRefundEnabled: event.cancelRefundEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
           checkoutEnabled: event.checkoutEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
+          allowWalkInCheckin: event.allowWalkInCheckin?.toLowerCase() === 'false' ? 'false' : 'true',
         });
         const loadedCatalog = parseItemCatalog(event.items || '');
         setCatalog(loadedCatalog.items.length === 0
@@ -273,6 +276,10 @@ export default function ItemsEventConfigPage() {
             <label className="flex items-center gap-2 cursor-pointer">
               <input type="checkbox" checked={form.registrationOpen === 'true'} onChange={(e) => setForm({ ...form, registrationOpen: e.target.checked ? 'true' : '' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300">Registration Open</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={form.allowWalkInCheckin === 'true'} onChange={(e) => setForm({ ...form, allowWalkInCheckin: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
+              <span className="text-sm text-gray-700 dark:text-gray-300" title="If off, staff can't check in someone with no prior registration at all — the check-in page shows a dead end instead of the &quot;Check In as Walk-in&quot; form. Doesn't affect adding a walk-in attendee to an already-found registration.">Allow Walk-in Check-In</span>
             </label>
             <label className="flex items-center gap-2 cursor-pointer">
               <input type="checkbox" checked={form.showOnPortal === 'true'} onChange={(e) => setForm({ ...form, showOnPortal: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />

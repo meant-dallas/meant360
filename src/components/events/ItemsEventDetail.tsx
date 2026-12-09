@@ -190,6 +190,19 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
   const participantsExcelFileInputRef = useRef<HTMLInputElement>(null);
   const [origin, setOrigin] = useState('');
   const [showAddRegistration, setShowAddRegistration] = useState(false);
+  // Admin-only status/payment editor within the Manage modal — see
+  // adminUpdateItemsRegistration. Mirrors the legacy admin dashboard's Edit
+  // Registration modal (status dropdown + payment fields), ported here since
+  // items-model registrations had no lightweight equivalent until now.
+  const [editingStatusPayment, setEditingStatusPayment] = useState(false);
+  const [statusPaymentDraft, setStatusPaymentDraft] = useState({
+    registrationStatus: 'confirmed' as 'confirmed' | 'waitlist',
+    paymentStatus: '',
+    paymentMethod: '',
+    transactionId: '',
+    totalPrice: '0',
+  });
+  const [savingStatusPayment, setSavingStatusPayment] = useState(false);
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -303,6 +316,42 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
   const closeDetail = () => {
     setDetailItem(null);
     setSelectedForCheckin(new Set());
+    setEditingStatusPayment(false);
+  };
+
+  const openStatusPaymentEdit = (item: Registration) => {
+    setStatusPaymentDraft({
+      registrationStatus: item.registrationStatus === 'waitlist' ? 'waitlist' : 'confirmed',
+      paymentStatus: item.paymentStatus || '',
+      paymentMethod: item.paymentMethod || '',
+      transactionId: item.transactionId || '',
+      totalPrice: item.totalPrice || '0',
+    });
+    setEditingStatusPayment(true);
+  };
+
+  const handleSaveStatusPayment = async () => {
+    if (!detailItem || savingStatusPayment) return;
+    setSavingStatusPayment(true);
+    try {
+      const res = await fetch(`/api/events/${eventId}/items-registrations/${detailItem.id}/admin-update`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(statusPaymentDraft),
+      });
+      const json = await res.json();
+      if (json.success) {
+        toast.success('Registration updated');
+        setEditingStatusPayment(false);
+        await load();
+      } else {
+        toast.error(json.error || 'Failed to update registration');
+      }
+    } catch {
+      toast.error('Failed to update registration');
+    } finally {
+      setSavingStatusPayment(false);
+    }
   };
 
   const toggleSelectedForCheckin = (participantId: string) => {
@@ -815,7 +864,12 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
       { header: 'Status', value: (row: ParticipantRow) => row.status },
       { header: 'Registered At', value: (row: ParticipantRow) => (row.registeredAt ? formatDate(row.registeredAt) : '') },
     ];
-    await downloadExcel(`${(event?.name || 'event').replace(/[^a-zA-Z0-9]/g, '_')}_participants.xlsx`, 'Participants', columns, participantRows);
+    // Exports exactly what's on screen — filtered and sorted — not the full
+    // roster, so filtering down to a group, editing the sheet, and
+    // re-uploading only touches that group (handleParticipantsExcelUpload
+    // only ever processes rows actually present in the uploaded file).
+    const suffix = isParticipantFiltered ? 'participants_filtered' : 'participants';
+    await downloadExcel(`${(event?.name || 'event').replace(/[^a-zA-Z0-9]/g, '_')}_${suffix}.xlsx`, 'Participants', columns, sortedParticipantRows);
   };
 
   // Re-uploads the sheet exportParticipantsExcel produced, after edits —
@@ -1398,8 +1452,111 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
                 <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">{detailItem.contactName}</h3>
                 <p className="text-xs text-gray-500 dark:text-gray-400">{detailItem.contactEmail}{detailItem.contactPhone ? ` · ${detailItem.contactPhone}` : ''}</p>
               </div>
-              {registrationStatusBadge(detailItem.registrationStatus)}
+              <div className="flex items-center gap-2 shrink-0">
+                {registrationStatusBadge(detailItem.registrationStatus)}
+                {detailItem.registrationStatus !== 'cancelled' && !editingStatusPayment && (
+                  <button
+                    onClick={() => openStatusPaymentEdit(detailItem)}
+                    className="text-gray-400 hover:text-primary-600 dark:hover:text-primary-400"
+                    title="Edit status & payment"
+                  >
+                    <HiOutlinePencilSquare className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
+
+            {editingStatusPayment && (
+              <div className="mb-4 p-3 border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-900/40 space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Registration Status</label>
+                    <select
+                      value={statusPaymentDraft.registrationStatus}
+                      onChange={(e) => setStatusPaymentDraft((prev) => ({ ...prev, registrationStatus: e.target.value as 'confirmed' | 'waitlist' }))}
+                      className="w-full text-sm px-2 py-1.5 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                    >
+                      <option value="confirmed">Confirmed</option>
+                      <option value="waitlist">Waitlist</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Payment Status</label>
+                    <select
+                      value={statusPaymentDraft.paymentStatus}
+                      onChange={(e) => setStatusPaymentDraft((prev) => ({ ...prev, paymentStatus: e.target.value }))}
+                      className="w-full text-sm px-2 py-1.5 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                    >
+                      <option value="">Unpaid</option>
+                      <option value="paid">Paid</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Amount ($)</label>
+                    {/* Always editable, not just while marking Paid — e.g. a
+                        General-Attendance-only registration that skipped a
+                        paid Activity shows $0/Free and needs its real fee
+                        set here before flipping to Unpaid so check-in has a
+                        balance to actually collect. */}
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={statusPaymentDraft.totalPrice}
+                      onChange={(e) => setStatusPaymentDraft((prev) => ({ ...prev, totalPrice: e.target.value }))}
+                      className="w-full text-sm px-2 py-1.5 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                    />
+                  </div>
+                  {statusPaymentDraft.paymentStatus === 'paid' && (
+                    <div>
+                      <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Payment Method</label>
+                      <select
+                        value={statusPaymentDraft.paymentMethod}
+                        onChange={(e) => setStatusPaymentDraft((prev) => ({ ...prev, paymentMethod: e.target.value }))}
+                        className="w-full text-sm px-2 py-1.5 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                      >
+                        <option value="">Select method...</option>
+                        <option value="cash">Cash</option>
+                        <option value="square">Square</option>
+                        <option value="paypal">PayPal</option>
+                        <option value="zelle">Zelle</option>
+                        <option value="Square Reader">Square Reader</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
+                {statusPaymentDraft.paymentStatus === 'paid' && (
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Transaction ID</label>
+                    <input
+                      type="text"
+                      value={statusPaymentDraft.transactionId}
+                      onChange={(e) => setStatusPaymentDraft((prev) => ({ ...prev, transactionId: e.target.value }))}
+                      placeholder="Optional"
+                      className="w-full text-sm px-2 py-1.5 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                    />
+                  </div>
+                )}
+                <div className="flex items-center gap-2 justify-end pt-1">
+                  <button
+                    onClick={() => setEditingStatusPayment(false)}
+                    disabled={savingStatusPayment}
+                    className="px-2.5 py-1 rounded-lg border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 text-xs font-medium disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleSaveStatusPayment}
+                    disabled={savingStatusPayment}
+                    className="px-2.5 py-1 rounded-lg bg-primary-600 text-white hover:bg-primary-700 text-xs font-semibold disabled:opacity-50"
+                  >
+                    {savingStatusPayment ? 'Saving…' : 'Save'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="space-y-4">
               {formConfig.length > 0 && (() => {

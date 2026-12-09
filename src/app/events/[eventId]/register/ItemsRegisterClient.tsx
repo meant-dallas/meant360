@@ -99,7 +99,7 @@ interface ItemsRegisterClientProps {
   membershipTypes: MembershipTypeConfig[];
 }
 
-type Step = 'identify' | 'otp_verify' | 'blocked' | 'already_registered' | 'cancel_confirm' | 'cancelled' | 'items' | 'details' | 'payment' | 'submitting' | 'success';
+type Step = 'identify' | 'otp_verify' | 'blocked' | 'closed' | 'already_registered' | 'cancel_confirm' | 'cancelled' | 'items' | 'details' | 'payment' | 'submitting' | 'success';
 
 interface ExistingRegistration {
   id: string;
@@ -159,6 +159,13 @@ export default function ItemsRegisterClient({
   // into the cancel confirmation.
   const searchParams = useSearchParams();
   const wantsCancelDeepLink = searchParams.get('action') === 'cancel';
+  // Deep link from the event portal's "Edit" action card — distinguishes
+  // "I'm managing an existing registration" from "I'm a brand-new visitor"
+  // once registration has closed (see wantsManageDeepLink below): a plain
+  // new visitor still gets the closed message immediately, without an OTP
+  // round-trip that would just end in the same message.
+  const wantsEditDeepLink = searchParams.get('action') === 'edit';
+  const wantsManageDeepLink = wantsCancelDeepLink || wantsEditDeepLink;
 
   // --- Self-service edit/cancel of an existing registration ---
   const [isModifying, setIsModifying] = useState(false);
@@ -184,6 +191,14 @@ export default function ItemsRegisterClient({
       setExistingRegistration(data.existingRegistration);
       if (data.memberName) setContactName(data.memberName);
       setStep(wantsCancelDeepLink && event.selfServiceCancelEnabled ? 'cancel_confirm' : 'already_registered');
+      return;
+    }
+    // No existing registration to manage — a guessed/stale Edit or Cancel
+    // deep link must not fall through into starting a brand-new signup on a
+    // closed event (see wantsManageDeepLink above, which only suppresses the
+    // closed message so this identify step could run in the first place).
+    if (!event.registrationOpen) {
+      setStep('closed');
       return;
     }
     if (!data.allowGuests && !data.isMember) {
@@ -1273,7 +1288,13 @@ export default function ItemsRegisterClient({
     );
   };
 
-  if (!event.registrationOpen) {
+  // A brand-new visitor gets the closed message immediately, without an OTP
+  // round-trip — but an Edit/Cancel deep link (someone managing an existing
+  // registration) still needs to identify first, since Can Cancel/Edit stay
+  // available regardless of whether registration is open. continuePastIdentity
+  // falls back to the 'closed' step above if that turns out to have no real
+  // existing registration behind it.
+  if (!event.registrationOpen && !wantsManageDeepLink) {
     return (
       <PublicLayout eventName={event.name} logoUrl={event.categoryLogoUrl} bgColor={event.categoryBgColor} maxWidth="lg" variant="ticket">
         <div className="bg-white rounded-xl p-6 border border-slate-200 text-center">
@@ -1377,6 +1398,12 @@ export default function ItemsRegisterClient({
           <a href="/membership/apply" className="mt-4 btn-primary w-full inline-block text-center">
             Join as a Member
           </a>
+        </div>
+      )}
+
+      {step === 'closed' && (
+        <div className="bg-white rounded-xl p-6 border border-slate-200 text-center">
+          <p className="text-sm text-slate-600">Registration for {event.name} is currently closed.</p>
         </div>
       )}
 

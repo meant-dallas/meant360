@@ -231,6 +231,14 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
     }
   };
 
+  // Warms the Edit/Cancel/Check In buttons' destination pages ahead of the
+  // click — without this, router.push (unlike <Link>) never prefetches, so
+  // the whole page bundle/data fetch only starts the moment someone clicks.
+  useEffect(() => {
+    router.prefetch(`/events/${eventId}/register`);
+    router.prefetch(`/events/${eventId}/checkin`);
+  }, [router, eventId]);
+
   const googleFallbackEmail = useGoogleFallbackEmail();
   const [viaGoogleFallback, setViaGoogleFallback] = useState(false);
   const googleFallbackDismissed = useRef(false);
@@ -594,10 +602,15 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                     const activityBoxes = getActivityFieldBoxes(p.name, itemSelections, items);
                     const hasAnyActivityValue = activityBoxes.some((box) => box.fields.some((f) => f.value != null));
                     return (
-                      <div key={p.id} className="flex items-start gap-3 border border-slate-200 rounded-xl p-3">
+                      <div key={p.id} className="flex items-stretch gap-3 border border-slate-200 rounded-xl p-3">
                         <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center font-bold text-sm shrink-0 mt-0.5">{initials(p.name)}</div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-bold text-slate-900 truncate">{p.name}</p>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="text-sm font-bold text-slate-900 truncate">{p.name}</p>
+                            <StatusBadge tone={p.checkedOutAt ? 'blue' : p.checkedInAt ? 'green' : 'slate'}>
+                              {p.checkedOutAt ? 'Checked out' : p.checkedInAt ? 'Checked in' : 'Registered'}
+                            </StatusBadge>
+                          </div>
                           {p.age && <p className="text-xs text-slate-400 mt-0.5">Age {p.age}</p>}
                           {assignedFields.length > 0 && (
                             <div className="flex flex-wrap gap-1.5 mt-2">
@@ -637,24 +650,21 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                             )
                           )}
                         </div>
-                        <div className="flex flex-col items-end gap-1.5 shrink-0">
-                          <StatusBadge tone={p.checkedOutAt ? 'blue' : p.checkedInAt ? 'green' : 'slate'}>
-                            {p.checkedOutAt ? 'Checked out' : p.checkedInAt ? 'Checked in' : 'Registered'}
-                          </StatusBadge>
-                          {/* Lets a household with multiple participants check
-                              each one out independently (e.g. kids picked up
-                              at different times) instead of only the
-                              all-at-once action below. */}
-                          {!!event.checkoutEnabled && p.checkedInAt && !p.checkedOutAt && (
-                            <button
-                              onClick={() => handleCheckout([p.id])}
-                              disabled={checkingOut}
-                              className="text-[11px] font-bold px-2 py-0.5 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-                            >
-                              Check Out
-                            </button>
-                          )}
-                        </div>
+                        {/* Lets a household with multiple participants check
+                            each one out independently (e.g. kids picked up
+                            at different times) instead of only the
+                            all-at-once action below. A real button (not a
+                            pill) since this is an action, not a status. */}
+                        {!!event.checkoutEnabled && p.checkedInAt && !p.checkedOutAt && (
+                          <button
+                            onClick={() => handleCheckout([p.id])}
+                            disabled={checkingOut}
+                            className="shrink-0 rounded-xl px-4 flex items-center justify-center text-sm font-bold text-white disabled:opacity-50"
+                            style={{ background: 'var(--btn-color)' }}
+                          >
+                            Check Out
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -741,7 +751,11 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                   if (event.selfServiceEditEnabled && !allCheckedIn) {
                     registrationButtons.push({
                       key: 'edit',
-                      onClick: () => router.push(`/events/${eventId}/register`),
+                      // ?action=edit lets ItemsRegisterClient distinguish "managing
+                      // an existing registration" from "a brand-new visitor" once
+                      // registration is closed — Edit/Cancel stay available
+                      // regardless, but a fresh signup must not slip through.
+                      onClick: () => router.push(`/events/${eventId}/register?action=edit`),
                       icon: <HiOutlinePencilSquare className="w-7 h-7 mx-auto mb-2" />,
                       label: 'Edit',
                       subtitle: 'Available now',
