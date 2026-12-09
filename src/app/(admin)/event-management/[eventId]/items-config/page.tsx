@@ -29,7 +29,6 @@ interface EventForm {
   selfServiceCancelEnabled: string;
   cancelRefundEnabled: string;
   checkoutEnabled: string;
-  requirePreRegistration: string;
 }
 
 // Every items-model event needs exactly one General Attendance item — seeded
@@ -70,7 +69,6 @@ const emptyForm: EventForm = {
   selfServiceCancelEnabled: 'false',
   cancelRefundEnabled: 'false',
   checkoutEnabled: 'false',
-  requirePreRegistration: 'false',
 };
 
 export default function ItemsEventConfigPage() {
@@ -122,14 +120,10 @@ export default function ItemsEventConfigPage() {
           selfServiceCancelEnabled: event.selfServiceCancelEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
           cancelRefundEnabled: event.cancelRefundEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
           checkoutEnabled: event.checkoutEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
-          requirePreRegistration: event.requirePreRegistration?.toLowerCase() === 'true' ? 'true' : 'false',
         });
         const loadedCatalog = parseItemCatalog(event.items || '');
-        // Brand-new (never-configured) catalog — also default to requiring
-        // an Activity, since the whole point of the items model is picking
-        // one; existing events keep whatever they already have.
         setCatalog(loadedCatalog.items.length === 0
-          ? { ...loadedCatalog, items: [defaultGeneralAttendanceItem()], activitySelectionRequired: true }
+          ? { ...loadedCatalog, items: [defaultGeneralAttendanceItem()] }
           : loadedCatalog);
         setHighlightTagsText((loadedCatalog.highlightTags || []).join(', '));
         setFormConfig(parseFormConfig(event.formConfig || ''));
@@ -299,10 +293,6 @@ export default function ItemsEventConfigPage() {
             <label className="flex items-center gap-2 cursor-pointer">
               <input type="checkbox" checked={form.checkoutEnabled === 'true'} onChange={(e) => setForm({ ...form, checkoutEnabled: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300" title="Shows a Check Out button on the event portal once a registrant has checked in — e.g. for a kids' exam where a parent drops off and must later pick up">Enable Checkout</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={form.requirePreRegistration === 'true'} onChange={(e) => setForm({ ...form, requirePreRegistration: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
-              <span className="text-sm text-gray-700 dark:text-gray-300" title="Blocks walk-in check-in — only attendees who registered in advance can check in">Require Pre-Registration</span>
             </label>
           </div>
           <div>

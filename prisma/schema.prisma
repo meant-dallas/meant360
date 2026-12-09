@@ -316,13 +316,6 @@ model Event {
   // exam event where a parent drops off and must separately check out when
   // picking up). Off by default — most events have no checkout step at all.
   checkoutEnabled          String @default("")
-  // Blocks walk-in check-in entirely — only attendees who registered in
-  // advance can check in. Off by default, matching every event's prior
-  // always-on walk-in behavior. Applies to both registrationModel's own
-  // walk-in creation path (legacy checkinParticipant, items
-  // createWalkInRegistration); never restricts admin/committee-initiated
-  // check-in edits of an existing registration.
-  requirePreRegistration  String @default("")
   createdAt              String @default("")
   updatedAt              String @default("")
 

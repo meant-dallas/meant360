@@ -82,33 +82,18 @@ function formatAssignedFields(json: string | undefined, defs: ParticipantFieldCo
 }
 
 interface ItemSelection {
-  itemId: string;
   itemName: string;
   quantity: string;
   priceCharged: string;
   status: string;
-  // Only meaningful for Activity items — which EntryTypeConfig this row
-  // represents and its named participants (JSON-encoded, same shape
-  // ActivityEntryDraft's participants serialize to). Already present on the
-  // wire (lookupItemsRegistrant spreads the full DB row) — just not
-  // previously typed here.
-  entryTypeKey?: string;
-  customFieldResponses?: string;
-  participantNames?: string;
 }
 
 interface Registration {
   id: string;
   contactName: string;
-  contactPhone: string;
-  attendeeCount: string;
   registrationStatus: string;
   totalPrice: string;
   paymentStatus: string;
-  paymentMethod: string;
-  customFieldResponses?: string;
-  emailConsent?: string;
-  mediaConsent?: string;
   participants: Participant[];
   itemSelections?: ItemSelection[];
 }
@@ -118,21 +103,6 @@ interface ItemsCheckinClientProps {
   event: { name: string; date: string; categoryLogoUrl?: string; categoryBgColor?: string; participantFields?: ParticipantFieldConfig[] };
   terminology: ItemsTerminology;
   items: ItemWithCapacity[];
-  // Admin opt-in (items-config page) — mirrors ItemsRegisterClient's own
-  // prop of the same name. Governs whether an existing (pre-registered)
-  // registration missing a real Activity selection blocks self-service
-  // check-in — independent of walkInActivitySelectionMissing below, which
-  // always applies to brand-new walk-ins regardless of this toggle.
-  activitySelectionRequired: boolean;
-  // Blocks the "Check In as Walk-in" path entirely when no pre-existing
-  // registration was found — mirrors Event.requirePreRegistration's
-  // service-side gate on createWalkInRegistration.
-  requirePreRegistration: boolean;
-  // Gates whether a self-service registrant (not staff) can use the inline
-  // Activity picker below — updateItemsRegistration throws
-  // SelfServiceEditDisabledError server-side for non-staff callers when
-  // this is off, so the picker must not even be offered in that case.
-  selfServiceEditEnabled: boolean;
   // Sibling/multi-event/early-bird rules — needed so a walk-in's Activity
   // entries price identically to the same picks made ahead of time (see
   // calculateItemsPrice below).
@@ -149,7 +119,7 @@ interface ItemsCheckinClientProps {
   membershipTypes: MembershipTypeConfig[];
 }
 
-type Step = 'identify' | 'otp_verify' | 'renewal_required' | 'not_found' | 'walkin_payment' | 'registration_payment' | 'add_activity_payment' | 'checkin';
+type Step = 'identify' | 'otp_verify' | 'renewal_required' | 'not_found' | 'walkin_payment' | 'registration_payment' | 'checkin';
 
 interface LookupData {
   existingRegistration: Registration | null;
@@ -160,13 +130,8 @@ interface LookupData {
   currentMembershipLevel?: string;
 }
 
-export default function ItemsCheckinClient({ eventId, event, terminology, items, activitySelectionRequired, requirePreRegistration, selfServiceEditEnabled, discountRules, paymentConfig, feeSettings, remainingTotalActivitySlots = null, maxTotalActivitySlots = null, membershipTypes }: ItemsCheckinClientProps) {
+export default function ItemsCheckinClient({ eventId, event, terminology, items, discountRules, paymentConfig, feeSettings, remainingTotalActivitySlots = null, maxTotalActivitySlots = null, membershipTypes }: ItemsCheckinClientProps) {
   const { data: session } = useSession();
-  // Staff can already see the registration's status and decide — same
-  // bypass philosophy as the server-side skipPaymentCheck/skipActivityCheck
-  // for admin/committee, applied here so the UI doesn't block their own view.
-  const checkinRole = (session?.user as Record<string, unknown> | undefined)?.role as string | undefined;
-  const isAdminOrCommitteeClient = checkinRole === 'admin' || checkinRole === 'committee';
   const router = useRouter();
   const [step, setStep] = useState<Step>('identify');
   const [email, setEmail] = useState('');
@@ -222,18 +187,6 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
   const [walkInItemFieldValues, setWalkInItemFieldValues] = useState<Record<string, Record<string, string>>>({});
   const [walkInItemFieldErrors, setWalkInItemFieldErrors] = useState<Record<string, Record<string, string | null>>>({});
 
-  // Same Activity-entry drafting, but for adding one to an EXISTING
-  // (already-registered, GA-only) registration at check-in — see
-  // renderActivityEntryPicker, which both this and the brand-new-walk-in
-  // state above render through. Separate state because the two flows are
-  // mutually exclusive steps ('checkin' vs 'not_found') but never share a
-  // draft.
-  const [addActivityEntries, setAddActivityEntries] = useState<Record<string, ActivityEntryDraft[]>>({});
-  const [addActivityItemFieldValues, setAddActivityItemFieldValues] = useState<Record<string, Record<string, string>>>({});
-  const [addActivityItemFieldErrors, setAddActivityItemFieldErrors] = useState<Record<string, Record<string, string | null>>>({});
-  const [addActivitySaving, setAddActivitySaving] = useState(false);
-  const [addActivityError, setAddActivityError] = useState('');
-
   const updateWalkInEntry = (itemId: string, entryKey: string, updater: (e: ActivityEntryDraft) => ActivityEntryDraft) => {
     setWalkInEntries((prev) => ({ ...prev, [itemId]: (prev[itemId] || []).map((e) => (e.key === entryKey ? updater(e) : e)) }));
   };
@@ -242,8 +195,57 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
     updateWalkInEntry(itemId, entryKey, (en) => ({ ...en, participants: en.participants.map((p, i) => (i === index ? updater(p) : p)) }));
   };
 
+  const emptyWalkInParticipant = (): EntryParticipantDraft => ({ name: '', fieldValues: {}, fieldErrors: {} });
+
+  // Same "server capacity numbers don't know about this not-yet-submitted
+  // draft" problem ItemsRegisterClient solves — counts every entry already
+  // added in this walk-in form so "Add Entry" stops offering a sold-out type.
+  const localWalkInEntryTypeCounts = (itemId: string, excludeEntryKey?: string): Record<string, number> => {
+    const counts: Record<string, number> = {};
+    for (const e of walkInEntries[itemId] || []) {
+      if (e.key === excludeEntryKey) continue;
+      counts[e.entryTypeKey] = (counts[e.entryTypeKey] || 0) + 1;
+    }
+    return counts;
+  };
+
   const walkInEntryTypeHasRoom = (et: EntryTypeWithCapacity, localCount: number): boolean =>
     et.remainingCapacity == null || et.remainingCapacity - localCount > 0;
+
+  const totalDraftWalkInActivitySlots = (): number => Object.values(walkInEntries).reduce((sum, arr) => sum + arr.length, 0);
+
+  const totalEventSlotsHasRoomForWalkIn = (additionalSlots: number): boolean =>
+    remainingTotalActivitySlots == null || remainingTotalActivitySlots - totalDraftWalkInActivitySlots() - additionalSlots >= 0;
+
+  const addWalkInEntry = (item: ItemWithCapacity) => {
+    const entryTypes = item.entryTypes || [];
+    const localCounts = localWalkInEntryTypeCounts(item.id);
+    const typeKey = entryTypes.find((et) => walkInEntryTypeHasRoom(et, localCounts[et.key] || 0))?.key;
+    if (!typeKey) return;
+    if (!totalEventSlotsHasRoomForWalkIn(1)) return;
+    setWalkInEntries((prev) => ({
+      ...prev,
+      [item.id]: [
+        ...(prev[item.id] || []),
+        { key: `entry_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, entryTypeKey: typeKey, participants: [emptyWalkInParticipant()] },
+      ],
+    }));
+  };
+
+  const removeWalkInEntry = (itemId: string, entryKey: string) => {
+    setWalkInEntries((prev) => ({ ...prev, [itemId]: (prev[itemId] || []).filter((e) => e.key !== entryKey) }));
+  };
+
+  const switchWalkInEntryType = (item: ItemWithCapacity, entryKey: string, newTypeKey: string) => {
+    const newType = (item.entryTypes || []).find((et) => et.key === newTypeKey);
+    updateWalkInEntry(item.id, entryKey, (en) => ({
+      ...en,
+      entryTypeKey: newTypeKey,
+      // A different entry type can ask different participant questions —
+      // keep names (still valid, roster-restricted), drop stale answers.
+      participants: en.participants.map((p) => ({ ...p, fieldValues: {}, fieldErrors: {} })).slice(0, Math.max(1, newType?.maxParticipants ?? en.participants.length)),
+    }));
+  };
 
   // Every walk-in Activity entry across every Activity item, flattened into
   // one priceable row each — identical shape to ItemsRegisterClient's own
@@ -412,27 +414,6 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
   const registrationOutstandingBalance = registration && !pendingRegistrationPayment && registration.paymentStatus !== 'paid'
     ? parseAmount(registration.totalPrice)
     : 0;
-
-  // A pre-fix (GA-only) registration can have totalPrice = 0, so the
-  // balance check above never catches it — same gap the server's
-  // ActivitySelectionMissingError closes. Role-independent fact: staff see
-  // this too (and can optionally fix it inline), they just aren't blocked
-  // by it — see blocksCheckin below.
-  const hasMissingActivity = !!registration && activitySelectionRequired && (() => {
-    const hasEnabledActivityItem = items.some(
-      (i) => i.isActivity && i.enabled && (isMember ? i.visibleToMembers !== false : i.visibleToGuests !== false),
-    );
-    if (!hasEnabledActivityItem) return false;
-    const activeSelections = (registration.itemSelections || []).filter((s) => s.status !== 'cancelled');
-    return !activeSelections.some((s) => items.find((i) => i.id === s.itemId)?.isActivity);
-  })();
-  // Staff aren't blocked — they can already see this and decide, mirroring
-  // the server-side skipActivityCheck bypass.
-  const blocksCheckin = hasMissingActivity && !isAdminOrCommitteeClient;
-  // Whether THIS caller is allowed to actually save the fix — mirrors
-  // updateItemsRegistration's own SelfServiceEditDisabledError gate, so the
-  // inline picker is never offered somewhere it would just fail server-side.
-  const canSelfServiceFixActivity = selfServiceEditEnabled || isAdminOrCommitteeClient;
 
   // Landed here by the NextAuth Google-fallback redirect (see auth.ts's
   // signIn callback) — an OTP for this email was already sent server-side,
@@ -802,75 +783,18 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
     ...(paymentConfig.zelleEnabled ? (['zelle'] as const) : []),
   ];
 
-  // Generic pure helpers behind both the brand-new-walk-in Activity picker
-  // and the one below for adding an Activity to an existing registration —
-  // parameterized on an explicit entries map instead of closing over
-  // walkInEntries, so the same counting logic works for either draft.
-  const localEntryTypeCounts = (entries: Record<string, ActivityEntryDraft[]>, itemId: string, excludeEntryKey?: string): Record<string, number> => {
-    const counts: Record<string, number> = {};
-    for (const e of entries[itemId] || []) {
-      if (e.key === excludeEntryKey) continue;
-      counts[e.entryTypeKey] = (counts[e.entryTypeKey] || 0) + 1;
-    }
-    return counts;
-  };
-  const totalEventSlotsHasRoom = (entries: Record<string, ActivityEntryDraft[]>, additionalSlots: number): boolean =>
-    remainingTotalActivitySlots == null
-    || remainingTotalActivitySlots - Object.values(entries).reduce((sum, arr) => sum + arr.length, 0) - additionalSlots >= 0;
-
-  // Shared Activity entry-picker UI — used both for a brand-new walk-in's
-  // own Activity picks (entries = walkInEntries) and for adding one to an
-  // EXISTING GA-only registration at check-in (entries = addActivityEntries).
-  // A named participant can only come from rosterOptions — flagged
-  // "Participant" on the GA roster — never a free-typed name, same rule
-  // resolveSelections enforces server-side.
-  const renderActivityEntryPicker = (
-    item: ItemWithCapacity,
-    entries: Record<string, ActivityEntryDraft[]>,
-    setEntries: React.Dispatch<React.SetStateAction<Record<string, ActivityEntryDraft[]>>>,
-    rosterOptions: { name: string; age: string }[],
-    itemFieldValues: Record<string, Record<string, string>>,
-    setItemFieldValues: React.Dispatch<React.SetStateAction<Record<string, Record<string, string>>>>,
-    itemFieldErrors: Record<string, Record<string, string | null>>,
-    setItemFieldErrors: React.Dispatch<React.SetStateAction<Record<string, Record<string, string | null>>>>,
-  ) => {
+  // A walk-in's own named participant names ARE the GA roster above
+  // ("Who's attending?") — an Activity entry can only name someone already
+  // flagged "Participant" there (walkInParticipantRosterOptions), never a
+  // free-typed name, same rule DynamicFormRenderer's restrictedNameOptions
+  // enforces for the full register flow.
+  const renderWalkInActivityItem = (item: ItemWithCapacity) => {
     const entryTypes = item.entryTypes || [];
-    const itemEntries = entries[item.id] || [];
-    const localCounts = localEntryTypeCounts(entries, item.id);
+    const itemEntries = walkInEntries[item.id] || [];
+    const localCounts = localWalkInEntryTypeCounts(item.id);
     const allEntryTypesSoldOut = entryTypes.length > 0 && entryTypes.every((et) => !walkInEntryTypeHasRoom(et, localCounts[et.key] || 0));
-    const eventSlotsFull = !totalEventSlotsHasRoom(entries, 1);
+    const eventSlotsFull = !totalEventSlotsHasRoomForWalkIn(1);
     const allSoldOut = allEntryTypesSoldOut || eventSlotsFull;
-
-    const updateEntry = (entryKey: string, updater: (e: ActivityEntryDraft) => ActivityEntryDraft) => {
-      setEntries((prev) => ({ ...prev, [item.id]: (prev[item.id] || []).map((e) => (e.key === entryKey ? updater(e) : e)) }));
-    };
-    const updateEntryParticipant = (entryKey: string, index: number, updater: (p: EntryParticipantDraft) => EntryParticipantDraft) => {
-      updateEntry(entryKey, (en) => ({ ...en, participants: en.participants.map((p, i) => (i === index ? updater(p) : p)) }));
-    };
-    const addEntry = () => {
-      const localCountsNow = localEntryTypeCounts(entries, item.id);
-      const typeKey = entryTypes.find((et) => walkInEntryTypeHasRoom(et, localCountsNow[et.key] || 0))?.key;
-      if (!typeKey) return;
-      if (!totalEventSlotsHasRoom(entries, 1)) return;
-      setEntries((prev) => ({
-        ...prev,
-        [item.id]: [
-          ...(prev[item.id] || []),
-          { key: `entry_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, entryTypeKey: typeKey, participants: [{ name: '', fieldValues: {}, fieldErrors: {} }] },
-        ],
-      }));
-    };
-    const removeEntry = (entryKey: string) => {
-      setEntries((prev) => ({ ...prev, [item.id]: (prev[item.id] || []).filter((e) => e.key !== entryKey) }));
-    };
-    const switchEntryType = (entryKey: string, newTypeKey: string) => {
-      const newType = entryTypes.find((et) => et.key === newTypeKey);
-      updateEntry(entryKey, (en) => ({
-        ...en,
-        entryTypeKey: newTypeKey,
-        participants: en.participants.map((p) => ({ ...p, fieldValues: {}, fieldErrors: {} })).slice(0, Math.max(1, newType?.maxParticipants ?? en.participants.length)),
-      }));
-    };
 
     return (
       <div key={item.id} className="bg-white rounded-2xl p-4 border border-slate-200">
@@ -891,11 +815,11 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
                     {entryTypes.length > 1 ? (
                       <select
                         value={entry.entryTypeKey}
-                        onChange={(e) => switchEntryType(entry.key, e.target.value)}
+                        onChange={(e) => switchWalkInEntryType(item, entry.key, e.target.value)}
                         className="select flex-1"
                       >
                         {entryTypes.map((et) => {
-                          const localCountsExcl = localEntryTypeCounts(entries, item.id, entry.key);
+                          const localCountsExcl = localWalkInEntryTypeCounts(item.id, entry.key);
                           const soldOutType = et.key !== entry.entryTypeKey && !walkInEntryTypeHasRoom(et, localCountsExcl[et.key] || 0);
                           return (
                             <option key={et.key} value={et.key} disabled={soldOutType}>
@@ -919,19 +843,19 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
                             <DynamicFormRenderer
                               fields={participantFields}
                               values={p.fieldValues}
-                              onChange={(v) => updateEntryParticipant(entry.key, i, (x) => ({
+                              onChange={(v) => updateWalkInEntryParticipant(item.id, entry.key, i, (x) => ({
                                 ...x,
                                 fieldValues: v,
                                 name: nameField ? (v[nameField.id] || '') : x.name,
                               }))}
                               errors={p.fieldErrors}
-                              onValidate={(e) => updateEntryParticipant(entry.key, i, (x) => ({ ...x, fieldErrors: e }))}
-                              restrictedNameOptions={rosterOptions}
+                              onValidate={(e) => updateWalkInEntryParticipant(item.id, entry.key, i, (x) => ({ ...x, fieldErrors: e }))}
+                              restrictedNameOptions={walkInParticipantRosterOptions}
                             />
                           </div>
                           {entry.participants.length > 1 && (
                             <button
-                              onClick={() => updateEntry(entry.key, (en) => ({ ...en, participants: en.participants.filter((_, j) => j !== i) }))}
+                              onClick={() => updateWalkInEntry(item.id, entry.key, (en) => ({ ...en, participants: en.participants.filter((_, j) => j !== i) }))}
                               className="p-2 mt-0.5 text-slate-400 hover:text-red-600"
                             >
                               <HiOutlineTrash className="w-4 h-4" />
@@ -943,14 +867,14 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
                   })}
                   {(!maxP || entry.participants.length < maxP) && (
                     <button
-                      onClick={() => updateEntry(entry.key, (en) => ({ ...en, participants: [...en.participants, { name: '', fieldValues: {}, fieldErrors: {} }] }))}
+                      onClick={() => updateWalkInEntry(item.id, entry.key, (en) => ({ ...en, participants: [...en.participants, emptyWalkInParticipant()] }))}
                       className="flex items-center gap-1.5 text-xs text-primary-600 hover:text-primary-700"
                     >
                       <HiOutlinePlus className="w-3.5 h-3.5" /> Add {terminology.participantNoun}
                     </button>
                   )}
                   <div className="text-right">
-                    <button onClick={() => removeEntry(entry.key)} className="text-xs text-slate-400 hover:text-red-600 underline">
+                    <button onClick={() => removeWalkInEntry(item.id, entry.key)} className="text-xs text-slate-400 hover:text-red-600 underline">
                       Remove this entry
                     </button>
                   </div>
@@ -964,11 +888,11 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
           <div className="mt-3 pt-3 border-t border-slate-100">
             <DynamicFormRenderer
               fields={item.customFields}
-              values={itemFieldValues[item.id] || {}}
-              onChange={(v) => setItemFieldValues((prev) => ({ ...prev, [item.id]: v }))}
-              errors={itemFieldErrors[item.id] || {}}
-              onValidate={(e) => setItemFieldErrors((prev) => ({ ...prev, [item.id]: e }))}
-              restrictedNameOptions={rosterOptions}
+              values={walkInItemFieldValues[item.id] || {}}
+              onChange={(v) => setWalkInItemFieldValues((prev) => ({ ...prev, [item.id]: v }))}
+              errors={walkInItemFieldErrors[item.id] || {}}
+              onValidate={(e) => setWalkInItemFieldErrors((prev) => ({ ...prev, [item.id]: e }))}
+              restrictedNameOptions={walkInParticipantRosterOptions}
             />
           </div>
         )}
@@ -976,7 +900,7 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
         {entryTypes.length === 0 || allSoldOut ? null : (
           <div className="mt-3">
             <button
-              onClick={addEntry}
+              onClick={() => addWalkInEntry(item)}
               className="flex items-center gap-1.5 text-sm font-medium"
               style={{ color: 'var(--btn-color)' }}
             >
@@ -991,255 +915,6 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
         )}
       </div>
     );
-  };
-
-  // Brand-new walk-in's own Activity draft — thin wrapper so every existing
-  // call site (handleContinueFromWalkIn's validation, the .map below) keeps
-  // working unchanged.
-  const renderWalkInActivityItem = (item: ItemWithCapacity) => renderActivityEntryPicker(
-    item, walkInEntries, setWalkInEntries, walkInParticipantRosterOptions,
-    walkInItemFieldValues, setWalkInItemFieldValues, walkInItemFieldErrors, setWalkInItemFieldErrors,
-  );
-
-  // Adding an Activity to an EXISTING (already-registered) GA-only
-  // registration — the roster to pick named participants from is the
-  // registration's own participants, not a not-yet-submitted draft roster.
-  const addActivityRosterOptions = (registration?.participants || [])
-    .filter((p) => p.isParticipant === 'true')
-    .map((p) => ({ name: p.name, age: p.age }));
-  const renderAddActivityItem = (item: ItemWithCapacity) => renderActivityEntryPicker(
-    item, addActivityEntries, setAddActivityEntries, addActivityRosterOptions,
-    addActivityItemFieldValues, setAddActivityItemFieldValues, addActivityItemFieldErrors, setAddActivityItemFieldErrors,
-  );
-
-  // Every draft Activity entry being added to the existing registration,
-  // flattened the same way walkInActivityLineItems is for the brand-new
-  // walk-in flow.
-  const addActivityLineItems = useMemo(() => {
-    const result: { item: ItemWithCapacity; entry: ActivityEntryDraft; entryType: EntryTypeConfig; quantity: number; price: number }[] = [];
-    for (const item of items) {
-      if (!item.isActivity || !item.enabled) continue;
-      for (const entry of addActivityEntries[item.id] || []) {
-        const entryType = (item.entryTypes || []).find((et) => et.key === entry.entryTypeKey);
-        if (!entryType) continue;
-        const filled = entry.participants.filter((p) => p.name.trim());
-        const quantity = Math.max(1, filled.length || 1);
-        const unitPrice = isMember ? entryType.memberPrice : entryType.guestPrice;
-        const price = entryType.pricingMode === 'flat' ? unitPrice : unitPrice * quantity;
-        result.push({ item, entry, entryType, quantity, price });
-      }
-    }
-    return result;
-  }, [items, addActivityEntries, isMember]);
-
-  // Existing active selections on the registration, as ItemPriceInput — same
-  // inputs updateItemsRegistration itself builds server-side (see
-  // event-items.service.ts), recomputed together with the new draft entries
-  // below because Activity items can waive/alter the GA price (sibling
-  // discounts etc. need the whole cart, not just the marginal addition).
-  const addActivityPriceBreakdown = useMemo(() => {
-    const existingActiveSelections = (registration?.itemSelections || []).filter((s) => s.status !== 'cancelled');
-    const existingInputs: ItemPriceInput[] = existingActiveSelections.map((s) => {
-      const catalogItem = items.find((i) => i.id === s.itemId);
-      const entryType = catalogItem?.isActivity ? catalogItem.entryTypes?.find((et) => et.key === s.entryTypeKey) : undefined;
-      let participantNames: string[] | undefined;
-      if (s.participantNames) {
-        try {
-          const parsed: { name: string }[] = JSON.parse(s.participantNames);
-          participantNames = parsed.map((p) => p.name).filter(Boolean);
-        } catch { /* malformed — treat as no named participants */ }
-      }
-      return {
-        itemId: s.itemId,
-        itemName: s.itemName,
-        pricingMode: entryType ? entryType.pricingMode : (catalogItem?.pricingMode || 'flat'),
-        unitPrice: entryType
-          ? (isMember ? entryType.memberPrice : entryType.guestPrice)
-          : (catalogItem ? (isMember ? catalogItem.memberPrice : catalogItem.guestPrice) : 0),
-        quantity: Number(s.quantity) || 1,
-        amount: parseAmount(s.priceCharged),
-        isGeneralAttendance: catalogItem?.isGeneralAttendance,
-        entryTypeKey: s.entryTypeKey || undefined,
-        participantNames,
-      };
-    });
-    const newInputs: ItemPriceInput[] = addActivityLineItems.map(({ item, entry, entryType, quantity, price }) => ({
-      itemId: item.id,
-      itemName: `${item.name} (${entryType.label})`,
-      pricingMode: entryType.pricingMode,
-      unitPrice: isMember ? entryType.memberPrice : entryType.guestPrice,
-      quantity,
-      amount: price,
-      isGeneralAttendance: false,
-      entryTypeKey: entryType.key,
-      participantNames: entry.participants.filter((p) => p.name.trim()).map((p) => p.name),
-    }));
-    return calculateItemsPrice([...existingInputs, ...newInputs], discountRules);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registration, items, addActivityLineItems, discountRules, isMember]);
-  const addActivityOldPaidAmount = registration && registration.paymentStatus === 'paid' ? parseAmount(registration.totalPrice) : 0;
-  const addActivityAmountDue = Math.max(0, addActivityPriceBreakdown.total - addActivityOldPaidAmount);
-
-  // Mirrors handleContinueFromWalkIn's validation — same rules
-  // (resolveSelections' min-participant/roster-eligibility checks already
-  // enforce this server-side; this is just the client-side early feedback).
-  const validateAddActivityEntries = (): string => {
-    for (const item of items) {
-      if (!item.isActivity) continue;
-      for (const entry of addActivityEntries[item.id] || []) {
-        const entryType = (item.entryTypes || []).find((et) => et.key === entry.entryTypeKey);
-        const minP = Math.max(1, entryType?.minParticipants ?? 1);
-        const filled = entry.participants.filter((p) => p.name.trim());
-        let hasParticipantFieldError = false;
-        const participantFields = entryType?.participantFields || [];
-        entry.participants.forEach((p, i) => {
-          if (!p.name.trim()) return;
-          const pErrors = validateDynamicFields(participantFields, p.fieldValues);
-          if (Object.values(pErrors).some(Boolean)) hasParticipantFieldError = true;
-          setAddActivityEntries((prev) => ({
-            ...prev,
-            [item.id]: (prev[item.id] || []).map((e, j) => (e.key === entry.key ? { ...e, participants: e.participants.map((pp, k) => (k === i ? { ...pp, fieldErrors: pErrors } : pp)) } : e)),
-          }));
-        });
-        const entryLabel = entryType ? `${item.name} (${entryType.label})` : item.name;
-        if (filled.length < minP) {
-          const noun = minP === 1 ? terminology.participantNoun.toLowerCase() : terminology.participantNounPlural.toLowerCase();
-          return `"${entryLabel}" needs at least ${minP} ${noun} — you've entered ${filled.length}.`;
-        }
-        if (hasParticipantFieldError) return `Please fill in required information for "${entryLabel}".`;
-      }
-    }
-    if (addActivityLineItems.length === 0) return `Select at least one ${terminology.activityNoun.toLowerCase()} before saving.`;
-    return '';
-  };
-
-  // Saves the drafted Activity entries onto the EXISTING registration via
-  // the exact same PATCH endpoint the register page's own Edit Registration
-  // uses (updateItemsRegistration) — not a parallel code path, so the two
-  // surfaces can never disagree about what a valid registration looks like.
-  const handleSaveAddedActivity = async (payment?: { paymentStatus: string; paymentMethod: string; transactionId: string }) => {
-    if (!registration) return;
-    const err = validateAddActivityEntries();
-    if (err) { setAddActivityError(err); return; }
-    setAddActivityError('');
-    setAddActivitySaving(true);
-    try {
-      const existingActiveSelections = (registration.itemSelections || []).filter((s) => s.status !== 'cancelled');
-      const existingItemSelections = existingActiveSelections.map((s) => {
-        let participants: { name: string; fields?: Record<string, string> }[] | undefined;
-        if (s.participantNames) {
-          try { participants = JSON.parse(s.participantNames); } catch { /* ignore */ }
-        }
-        return {
-          itemId: s.itemId,
-          quantity: Number(s.quantity) || 1,
-          customFieldResponses: s.customFieldResponses ? JSON.parse(s.customFieldResponses) : undefined,
-          entryTypeKey: s.entryTypeKey || undefined,
-          participants,
-        };
-      });
-      const newItemSelections = addActivityLineItems.map(({ item, entry }) => ({
-        itemId: item.id,
-        quantity: 1,
-        customFieldResponses: addActivityItemFieldValues[item.id] || {},
-        entryTypeKey: entry.entryTypeKey,
-        participants: entry.participants.filter((p) => p.name.trim()).map((p) => ({ name: p.name, fields: p.fieldValues })),
-      }));
-      const res = await fetchWithTimeout(`/api/events/${eventId}/items-registrations/${registration.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contactName: registration.contactName,
-          contactPhone: registration.contactPhone,
-          attendeeCount: Number(registration.attendeeCount) || registration.participants.length || 1,
-          customFieldResponses: registration.customFieldResponses ? JSON.parse(registration.customFieldResponses) : {},
-          participants: registration.participants.map((p) => ({ name: p.name, age: p.age, isParticipant: p.isParticipant === 'true' })),
-          itemSelections: [...existingItemSelections, ...newItemSelections],
-          emailConsent: registration.emailConsent ?? 'true',
-          mediaConsent: registration.mediaConsent ?? '',
-          ...(payment ? payment : {}),
-        }),
-      }, 30000);
-      const json = await res.json();
-      if (json.success) {
-        toast.success(`${terminology.activityNoun} added`);
-        // updateItemsRegistration replaces participant rows wholesale (new
-        // ids every time, even when the roster itself didn't change) — a
-        // local merge keeping the old participant ids would leave
-        // selectedForCheckin/registration pointing at now-deleted rows, so
-        // Complete Check-In would fail with "Participant not found" right
-        // after a save. Use the authoritative post-save participants/item
-        // selections the PATCH response now returns instead of guessing.
-        const updatedParticipants: Participant[] = json.data.participants;
-        setRegistration((r) => r && ({
-          ...r,
-          totalPrice: json.data.registration.totalPrice,
-          paymentStatus: json.data.registration.paymentStatus,
-          paymentMethod: json.data.registration.paymentMethod,
-          participants: updatedParticipants,
-          itemSelections: json.data.itemSelections,
-        }));
-        // The roster itself didn't change here, only its ids did (see
-        // comment above) — remap the old selection by name rather than
-        // defaulting everyone back to selected, so a no-show staff had
-        // already unchecked doesn't silently get re-selected. Any name with
-        // no prior match (shouldn't happen for this flow) falls back to the
-        // original "not yet checked in" default.
-        const previousByName = new Map(registration.participants.map((p) => [p.name, p.id]));
-        const nextSelectedIds = updatedParticipants
-          .filter((p) => !p.checkedInAt)
-          .filter((p) => {
-            const prevId = previousByName.get(p.name);
-            return prevId ? selectedForCheckin.has(prevId) : true;
-          })
-          .map((p) => p.id);
-        setSelectedForCheckin(new Set(nextSelectedIds));
-        setAddActivityEntries({});
-        setAddActivityItemFieldValues({});
-        setAddActivityItemFieldErrors({});
-
-        // The whole point of picking an Activity here was to finish
-        // checking in — don't make staff click Save then separately click
-        // Complete Check-In for the same attendee. Uses the ids/payment
-        // status just computed above directly (not component state, which
-        // hasn't re-rendered yet) so this can't race the state updates just
-        // above. Falls back to leaving the Complete Check-In button in place
-        // if this second call fails for any reason (e.g. the registration
-        // still owes money for something unrelated to this Activity).
-        if (nextSelectedIds.length > 0) {
-          try {
-            const checkinRes = await fetchWithTimeout(`/api/events/${eventId}/items-registrations/${registration.id}/checkin-batch`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ participantIds: nextSelectedIds }),
-            }, 30000);
-            const checkinJson = await checkinRes.json();
-            if (checkinJson.success) {
-              const checkedIn = checkinJson.data.checkedIn as { id: string; checkedInAt: string }[];
-              const failed = checkinJson.data.failed as { participantId: string; error: string }[];
-              if (failed.length === 0) {
-                toast.success(checkedIn.length === 1 ? 'Checked in' : `${checkedIn.length} checked in`);
-                router.push(`/events/${eventId}/event-portal`);
-                return;
-              }
-              // Partial failure — reflect what did succeed and leave only
-              // the failures selected, same as the manual Complete Check-In
-              // button's own partial-failure handling.
-              const checkedInById = new Map(checkedIn.map((p) => [p.id, p.checkedInAt]));
-              setRegistration((r) => r && ({ ...r, participants: r.participants.map((p) => (checkedInById.has(p.id) ? { ...p, checkedInAt: checkedInById.get(p.id)! } : p)) }));
-              setSelectedForCheckin(new Set(failed.map((f) => f.participantId)));
-              toast.error(`${checkedIn.length} checked in, ${failed.length} failed`);
-            }
-          } catch { /* fall back to the manual Complete Check-In button below */ }
-        }
-      } else {
-        setAddActivityError(json.error || 'Failed to save');
-      }
-    } catch {
-      setAddActivityError('Failed to save — please try again.');
-    } finally {
-      setAddActivitySaving(false);
-    }
   };
 
   return (
@@ -1342,18 +1017,9 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
               <div className="ml-auto shrink-0"><StatusBadge tone="slate">Walk-in — Not Registered</StatusBadge></div>
             </div>
             <p className="text-sm text-slate-700 mt-3">We couldn&apos;t find a registration for {email} at this event.</p>
-            <p className="text-xs text-slate-500 mt-1">
-              {requirePreRegistration
-                ? 'Pre-registration is required for this event — walk-in check-in is not available. Please contact the committee for assistance.'
-                : "Walking in without registering ahead of time? Fill in who's attending below and we'll check you in now."}
-            </p>
+            <p className="text-xs text-slate-500 mt-1">Walking in without registering ahead of time? Fill in who&apos;s attending below and we&apos;ll check you in now.</p>
           </div>
 
-          {requirePreRegistration ? (
-            <button onClick={() => { setStep('identify'); setEmail(''); setNewWalkInError(''); setWalkInEntries({}); setWalkInItemFieldValues({}); setWalkInItemFieldErrors({}); }} className="text-xs text-slate-500 hover:text-slate-700 w-full text-center">
-              ← Use a different email
-            </button>
-          ) : (<>
           {requiresRenewalNow && selectedMembershipType && (
             <div className="bg-amber-50 rounded-2xl p-4 border border-amber-200 flex items-center justify-between gap-3">
               <div>
@@ -1481,7 +1147,6 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
           <button onClick={() => { setStep('identify'); setEmail(''); setNewWalkInError(''); setWalkInEntries({}); setWalkInItemFieldValues({}); setWalkInItemFieldErrors({}); }} className="text-xs text-slate-500 hover:text-slate-700 w-full text-center">
             ← Use a different email
           </button>
-          </>)}
         </div>
       )}
 
@@ -1535,33 +1200,6 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
                 transactionId: result.transactionId,
               });
               setStep('checkin');
-            }}
-            onCancel={() => setStep('checkin')}
-            paypalFeePercent={paymentConfig.paypalFeePercent ?? feeSettings?.paypalFeePercent}
-            paypalFeeFixed={paymentConfig.paypalFeeFixed ?? feeSettings?.paypalFeeFixed}
-            zelleEmail={feeSettings?.zelleEmail}
-            zellePhone={feeSettings?.zellePhone}
-            providers={registrationPaymentProviders}
-          />
-        </div>
-      )}
-
-      {step === 'add_activity_payment' && registration && (
-        <div className="space-y-3">
-          <button onClick={() => setStep('checkin')} className="btn-secondary text-sm">← Back</button>
-          <PaymentForm
-            amount={addActivityAmountDue}
-            eventId={eventId}
-            eventName={event.name}
-            payerName={registration.contactName}
-            payerEmail={email}
-            onSuccess={(result) => {
-              setStep('checkin');
-              handleSaveAddedActivity({
-                paymentStatus: result.method === 'zelle' ? 'pending_zelle' : 'paid',
-                paymentMethod: result.method,
-                transactionId: result.transactionId,
-              });
             }}
             onCancel={() => setStep('checkin')}
             paypalFeePercent={paymentConfig.paypalFeePercent ?? feeSettings?.paypalFeePercent}
@@ -1641,40 +1279,6 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
               <p className="text-xs text-slate-500">Balance due before check-in can be completed</p>
             </div>
             <span className="text-sm font-bold text-slate-900 font-mono tabular-nums shrink-0">{formatCurrency(registrationOutstandingBalance)}</span>
-          </div>
-        )}
-        {hasMissingActivity && (
-          <div className="bg-amber-50 rounded-2xl p-4 border border-amber-200">
-            <div className="flex items-start gap-3">
-              <HiOutlineExclamationTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-semibold text-slate-900">No {terminology.activityNoun} Selected</p>
-                <p className="text-xs text-slate-500">
-                  {canSelfServiceFixActivity
-                    ? `This registration hasn't picked a required ${terminology.activityNoun.toLowerCase()} yet — select one below.`
-                    : `This registration hasn't picked a required ${terminology.activityNoun.toLowerCase()}. Please contact the committee to add this before checking in.`}
-                </p>
-              </div>
-            </div>
-            {canSelfServiceFixActivity && (
-              <div className="mt-3 space-y-3">
-                {items.filter((i) => i.enabled && i.isActivity && (isMember ? i.visibleToMembers !== false : i.visibleToGuests !== false)).map(renderAddActivityItem)}
-                {addActivityError && <p className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{addActivityError}</p>}
-                <button
-                  onClick={() => {
-                    const err = validateAddActivityEntries();
-                    if (err) { setAddActivityError(err); return; }
-                    setAddActivityError('');
-                    if (addActivityAmountDue > 0) { setStep('add_activity_payment'); return; }
-                    handleSaveAddedActivity();
-                  }}
-                  disabled={addActivitySaving || addActivityLineItems.length === 0}
-                  className="btn-primary w-full disabled:opacity-50"
-                >
-                  {addActivitySaving ? 'Saving…' : addActivityAmountDue > 0 ? `Continue to Payment (${formatCurrency(addActivityAmountDue)})` : `Save ${terminology.activityNoun}`}
-                </button>
-              </div>
-            )}
           </div>
         )}
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
@@ -1786,18 +1390,16 @@ export default function ItemsCheckinClient({ eventId, event, terminology, items,
           <div className="px-4 py-3 border-t border-slate-100">
             <button
               onClick={handleCompleteCheckin}
-              disabled={!checkinAllowedToday || completingCheckin || selectedForCheckin.size === 0 || blocksCheckin}
+              disabled={!checkinAllowedToday || completingCheckin || selectedForCheckin.size === 0}
               className="btn-primary w-full disabled:opacity-50"
             >
               {!checkinAllowedToday
                 ? `Check-in opens ${formatDate(event.date)}`
-                : blocksCheckin
-                  ? `Select a ${terminology.activityNoun} First`
-                  : completingCheckin
-                    ? 'Checking in…'
-                    : (requiresRenewalNow || registrationOutstandingBalance > 0)
-                      ? 'Continue to Payment'
-                      : `Complete Check-In (${selectedForCheckin.size})`}
+                : completingCheckin
+                  ? 'Checking in…'
+                  : (requiresRenewalNow || registrationOutstandingBalance > 0)
+                    ? 'Continue to Payment'
+                    : `Complete Check-In (${selectedForCheckin.size})`}
             </button>
           </div>
         </div>

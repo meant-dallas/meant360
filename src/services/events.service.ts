@@ -722,8 +722,7 @@ export async function getPublicDetail(eventId: string) {
 
   const { id, name, date, description, status, category, pricingRules,
     formConfig, activities, activityPricingMode, guestPolicy, registrationOpen,
-    capacity, capacityMode, selfServiceEditEnabled, selfServiceCancelEnabled, cancelRefundEnabled,
-    requirePreRegistration } = existing;
+    capacity, capacityMode, selfServiceEditEnabled, selfServiceCancelEnabled, cancelRefundEnabled } = existing;
   const registrationFeatures = resolveRegistrationFeatures({ selfServiceEditEnabled, selfServiceCancelEnabled, cancelRefundEnabled });
 
   const [participants, allEvents, settings] = await Promise.all([
@@ -777,7 +776,6 @@ export async function getPublicDetail(eventId: string) {
     activityPricingMode: activityPricingMode || '',
     guestPolicy: guestPolicy || '',
     registrationOpen: registrationOpen?.toLowerCase() === 'true' ? 'true' : '',
-    requirePreRegistration: requirePreRegistration === 'true',
     capacity: capacityNum,
     capacityMode: capMode,
     spotsRemaining,
@@ -1789,12 +1787,6 @@ export async function checkinParticipant(
 
       return { ...updated, checkedInAt: now };
     }
-  }
-
-  // Neither pre-registered nor a spouse-family match — this would be a
-  // true walk-in, blocked per-event when requirePreRegistration is set.
-  if (event.requirePreRegistration === 'true') {
-    throw new Error('Walk-in check-in is not allowed for this event — pre-registration is required. Please contact the committee for assistance.');
   }
 
   const isMember = data.type === 'Member';

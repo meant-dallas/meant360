@@ -37,7 +37,6 @@ export interface CheckinEventData {
   capacityMode: string;
   activities: string;
   activityPricingMode: string;
-  requirePreRegistration: boolean;
 }
 
 export interface CheckinClientProps {
@@ -280,24 +279,6 @@ function CheckinContent({ eventData, feeSettings: initialFeeSettings, searchPara
       setRegisteredActivities([]);
     }
 
-    // No pre-existing registration (registrationData unset) would mean
-    // checkinParticipant's walk-in path on submit — short-circuit here with
-    // a clear message instead of making them fill out the whole form first.
-    // already_checked_in/pending_application never carry registrationData
-    // either but are already resolved outcomes, not a walk-in in waiting —
-    // excluded so they still see their normal status screen.
-    if (
-      eventData.requirePreRegistration &&
-      !data.registrationData &&
-      data.status !== 'already_checked_in' &&
-      data.status !== 'already_registered_spouse' &&
-      data.status !== 'pending_application'
-    ) {
-      setErrorMsg('Walk-in check-in is not allowed for this event — pre-registration is required. Please contact the committee for assistance.');
-      setStep('error');
-      return;
-    }
-
     switch (data.status) {
       case 'already_checked_in':
         setCheckedInTime(data.checkedInAt || '');
@@ -398,7 +379,7 @@ function CheckinContent({ eventData, feeSettings: initialFeeSettings, searchPara
         }
         return;
     }
-  }, [eventId, guestPolicy, eventData]);
+  }, [eventId, guestPolicy]);
 
   const handleOTPVerified = useCallback((profile: OTPVerifiedProfile, _code?: string) => {
     const data = profile as unknown as LookupResult;
@@ -435,21 +416,6 @@ function CheckinContent({ eventData, feeSettings: initialFeeSettings, searchPara
     } else {
       setPreRegistered(false);
       setPreRegisteredPaid(false);
-    }
-
-    // Same short-circuit as applyCheckinLookupResult — this is the path an
-    // unauthenticated walk-in actually takes (OTP verify first), so it's
-    // the one that matters most for catching this before the full form.
-    if (
-      eventData.requirePreRegistration &&
-      !profile.registrationData &&
-      profile.status !== 'already_checked_in' &&
-      profile.status !== 'already_registered_spouse' &&
-      profile.status !== 'pending_application'
-    ) {
-      setErrorMsg('Walk-in check-in is not allowed for this event — pre-registration is required. Please contact the committee for assistance.');
-      setStep('error');
-      return;
     }
 
     if (profile.status === 'already_registered_spouse') {
@@ -507,7 +473,7 @@ function CheckinContent({ eventData, feeSettings: initialFeeSettings, searchPara
     } else {
       setStep('membership_offer');
     }
-  }, [guestPolicy, eventData]);
+  }, [guestPolicy]);
 
   const handleLookup = useCallback(async (email?: string) => {
     const input = (email || lookupEmail.trim());

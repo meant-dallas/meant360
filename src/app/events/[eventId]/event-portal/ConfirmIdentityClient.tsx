@@ -177,11 +177,6 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
   const [paymentStatus, setPaymentStatus] = useState('');
   const [participants, setParticipants] = useState<LookupParticipant[]>([]);
   const [itemSelections, setItemSelections] = useState<LookupItemSelection[]>([]);
-  // Which single participant's own Check Out button is mid-request — that
-  // button acts immediately on click (no separate select-then-confirm step),
-  // so this only ever tracks one id at a time, distinct from the bulk
-  // "Check Out" card's own checkingOut flag below.
-  const [checkingOutId, setCheckingOutId] = useState<string | null>(null);
 
   const applyLookup = (data: LookupData, resolvedEmail: string) => {
     setEmail(resolvedEmail);
@@ -203,8 +198,11 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
   // once allCheckedIn is true, mirroring that computation.
   const allCheckedOut = participants.length > 0 && participants.every((p) => !!p.checkedOutAt);
 
-  const submitCheckout = async (participantIds: string[]) => {
-    if (!registrationId || participantIds.length === 0) return;
+  const handleCheckout = async () => {
+    if (checkingOut || !registrationId) return;
+    const participantIds = participants.filter((p) => p.checkedInAt && !p.checkedOutAt).map((p) => p.id);
+    if (participantIds.length === 0) return;
+    setCheckingOut(true);
     try {
       const res = await fetch(`/api/events/${eventId}/items-registrations/${registrationId}/checkout-batch`, {
         method: 'POST',
@@ -217,31 +215,15 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
         setParticipants((prev) => prev.map((p) => (checkedOutIds.has(p.id) ? { ...p, checkedOutAt: new Date().toISOString() } : p)));
         const failedCount = json.data.failed?.length || 0;
         if (failedCount > 0) toast.error(`Checked out ${checkedOutIds.size}, ${failedCount} failed`);
-        else toast.success(checkedOutIds.size === 1 ? 'Checked out' : `${checkedOutIds.size} checked out`);
+        else toast.success('Checked out');
       } else {
         toast.error(json.error || 'Failed to check out');
       }
     } catch {
       toast.error('Failed to check out');
+    } finally {
+      setCheckingOut(false);
     }
-  };
-
-  // One participant's own button — fires immediately on click.
-  const handleCheckoutOne = async (participantId: string) => {
-    if (checkingOutId) return;
-    setCheckingOutId(participantId);
-    try { await submitCheckout([participantId]); } finally { setCheckingOutId(null); }
-  };
-
-  // The bulk "Check Out" card — whoever's still checked-in-but-not-out at
-  // the moment it's clicked, computed fresh rather than from a staged
-  // selection.
-  const handleCheckout = async () => {
-    if (checkingOut || !registrationId) return;
-    const participantIds = participants.filter((p) => p.checkedInAt && !p.checkedOutAt).map((p) => p.id);
-    if (participantIds.length === 0) return;
-    setCheckingOut(true);
-    try { await submitCheckout(participantIds); } finally { setCheckingOut(false); }
   };
 
   const googleFallbackEmail = useGoogleFallbackEmail();
@@ -439,15 +421,8 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
   const portalVisibleFields = (event.participantFields || []).filter((f) => f.visibleOnPortal);
   const theme = getEventTheme(event.categoryBgColor);
   const firstName = name.split(' ')[0] || name;
-  const checkinLabel = !checkinAllowed ? 'Not Open Yet' : (terminology.checkinCta || 'Check In');
+  const checkinLabel = allCheckedIn ? 'Checked In' : !checkinAllowed ? 'Not Open Yet' : (terminology.checkinCta || 'Check In');
   const checkinDisabled = allCheckedIn || !checkinAllowed;
-  // Whether the "Event actions" card has anything left to show. Not checked
-  // in yet → always something pending (check-in itself, or edit/cancel,
-  // which are only ever offered pre-check-in anyway). Once checked in, the
-  // only thing left that can still be pending is checkout, if this event
-  // uses it — edit/cancel are never available post-check-in, so they can't
-  // keep this card alive on their own.
-  const hasPendingEventAction = !hasActiveRegistration || !allCheckedIn || (!!event.checkoutEnabled && !allCheckedOut);
   const activeItemSelections = itemSelections.filter((s) => s.status !== 'cancelled');
   const itemsById = new Map(items.map((i) => [i.id, i]));
   // Everything the registrant actually entered for one item selection — the
@@ -562,7 +537,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[10px] font-extrabold tracking-wide uppercase">
                       <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: hasActiveRegistration ? '#34d399' : 'var(--btn-color)' }} />
-                      {allCheckedOut ? 'Checked Out' : allCheckedIn ? 'Checked In' : hasActiveRegistration ? 'Registered' : event.registrationOpen ? 'Registration Open' : 'Registration Closed'}
+                      {allCheckedIn ? 'Checked In' : hasActiveRegistration ? 'Registered' : event.registrationOpen ? 'Registration Open' : 'Registration Closed'}
                     </span>
                     {(event.highlightTags || []).map((tag) => (
                       <span
@@ -657,23 +632,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                             )
                           )}
                         </div>
-                        {event.checkoutEnabled && p.checkedInAt && !p.checkedOutAt ? (
-                          <button
-                            type="button"
-                            onClick={() => handleCheckoutOne(p.id)}
-                            disabled={!!checkingOutId}
-                            aria-label={`Check out ${p.name}`}
-                            className="inline-flex items-center justify-center gap-1.5 shrink-0 text-sm font-bold px-4 text-white transition-opacity disabled:opacity-60"
-                            style={{ borderRadius: '8px', height: '80px', backgroundColor: 'var(--btn-color)' }}
-                          >
-                            <HiOutlineArrowRightOnRectangle className="w-5 h-5" />
-                            {checkingOutId === p.id ? 'Checking out…' : 'Check Out'}
-                          </button>
-                        ) : (
-                          <StatusBadge tone={p.checkedOutAt ? 'blue' : p.checkedInAt ? 'green' : 'slate'}>
-                            {p.checkedOutAt ? 'Checked out' : p.checkedInAt ? 'Checked in' : 'Registered'}
-                          </StatusBadge>
-                        )}
+                        <StatusBadge tone={p.checkedInAt ? 'green' : 'slate'}>{p.checkedInAt ? 'Checked in' : 'Registered'}</StatusBadge>
                       </div>
                     );
                   })}
@@ -727,7 +686,6 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
               </article>
             )}
 
-            {hasPendingEventAction && (
             <article className="bg-white border border-slate-200 rounded-2xl p-6">
               <h2 className="text-base font-bold text-slate-900 mb-1">Event actions</h2>
               <p className="text-xs text-slate-400 mb-4">Based on your registration status</p>
@@ -762,31 +720,24 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                   // regardless of the admin's self-service settings.
                   const editAllowed = event.selfServiceEditEnabled && !allCheckedIn;
                   const cancelAllowed = event.selfServiceCancelEnabled && !allCheckedIn;
-                  // A disabled grey "Edit"/"Cancel" card explaining itself
-                  // was only useful while there was some chance it could
-                  // still become available this session — once it can't
-                  // (admin has it off, or this registration's already
-                  // checked in), it's just clutter. Omit instead of disable.
-                  if (editAllowed) {
-                    registrationButtons.push({
-                      key: 'edit',
-                      onClick: () => router.push(`/events/${eventId}/register`),
-                      icon: <HiOutlinePencilSquare className="w-7 h-7 mx-auto mb-2" />,
-                      label: 'Edit',
-                      subtitle: 'Available now',
-                      tone: 'accent',
-                    });
-                  }
-                  if (cancelAllowed) {
-                    registrationButtons.push({
-                      key: 'cancel',
-                      onClick: () => router.push(`/events/${eventId}/register?action=cancel`),
-                      icon: <HiOutlineXCircle className="w-7 h-7 mx-auto mb-2" />,
-                      label: 'Cancel',
-                      subtitle: "Can't be undone",
-                      tone: 'danger',
-                    });
-                  }
+                  registrationButtons.push({
+                    key: 'edit',
+                    onClick: editAllowed ? () => router.push(`/events/${eventId}/register`) : undefined,
+                    icon: <HiOutlinePencilSquare className="w-7 h-7 mx-auto mb-2" />,
+                    label: 'Edit',
+                    subtitle: allCheckedIn ? 'Already checked in' : event.selfServiceEditEnabled ? 'Available now' : 'Not available',
+                    disabled: !editAllowed,
+                    tone: 'accent',
+                  });
+                  registrationButtons.push({
+                    key: 'cancel',
+                    onClick: cancelAllowed ? () => router.push(`/events/${eventId}/register?action=cancel`) : undefined,
+                    icon: <HiOutlineXCircle className="w-7 h-7 mx-auto mb-2" />,
+                    label: 'Cancel',
+                    subtitle: allCheckedIn ? 'Already checked in' : event.selfServiceCancelEnabled ? "Can't be undone" : 'Not available',
+                    disabled: !cancelAllowed,
+                    tone: 'danger',
+                  });
                 } else if (event.registrationOpen) {
                   registrationButtons.push({
                     key: 'register',
@@ -807,19 +758,13 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                   });
                 }
                 // Only offered once the admin has turned it on for this
-                // event, everyone's already checked in, and not everyone's
-                // been checked out yet — hidden the moment there's nothing
-                // left to pick up, same reasoning as showCheckinCard below.
-                const showCheckout = !!event.checkoutEnabled && allCheckedIn && !allCheckedOut;
-                // Once checked in, that status is already on every
-                // participant's own badge below — an inert green "You're all
-                // set" card here is just taking up a grid slot.
-                const showCheckinCard = !allCheckedIn;
-                const totalButtons = registrationButtons.length + (showCheckinCard ? 1 : 0) + (showCheckout ? 1 : 0);
-                const checkinTone: Tone = checkinDisabled ? 'neutral' : 'accent';
-                const checkinSubtitle = !checkinAllowed ? 'Not yet available' : 'Available now';
-                const checkoutTone: Tone = 'accent';
-                const eligibleForCheckoutCount = participants.filter((p) => p.checkedInAt && !p.checkedOutAt).length;
+                // event AND everyone's already checked in — checking out
+                // before checking in makes no sense (nothing to pick up).
+                const showCheckout = !!event.checkoutEnabled && allCheckedIn;
+                const totalButtons = registrationButtons.length + 1 + (showCheckout ? 1 : 0);
+                const checkinTone: Tone = allCheckedIn ? 'success' : checkinDisabled ? 'neutral' : 'accent';
+                const checkinSubtitle = allCheckedIn ? "You're all set" : !checkinAllowed ? 'Not yet available' : 'Available now';
+                const checkoutTone: Tone = allCheckedOut ? 'success' : 'accent';
                 return (
                   <div className={`grid gap-3 ${totalButtons >= 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
                     {registrationButtons.map((b) => {
@@ -838,35 +783,37 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                         </button>
                       );
                     })}
-                    {showCheckinCard && (
-                      <button
-                        onClick={() => router.push(`/events/${eventId}/checkin`)}
-                        disabled={checkinDisabled}
-                        className={actionButtonClass(!checkinDisabled)}
-                        style={!checkinDisabled ? { background: GRADIENTS[checkinTone] } : undefined}
-                      >
-                        {checkinDisabled ? (
-                          <HiOutlineClock className="w-7 h-7 mx-auto mb-2" />
-                        ) : (
-                          <HiOutlineQrCode className="w-7 h-7 mx-auto mb-2" />
-                        )}
-                        <span className="text-base font-bold block">{checkinLabel}</span>
-                        <span className={`text-xs mt-1 block ${!checkinDisabled ? 'text-white/75' : 'text-slate-400'}`}>{checkinSubtitle}</span>
-                      </button>
-                    )}
+                    <button
+                      onClick={() => router.push(`/events/${eventId}/checkin`)}
+                      disabled={checkinDisabled}
+                      className={actionButtonClass(!checkinDisabled || allCheckedIn)}
+                      style={(!checkinDisabled || allCheckedIn) ? { background: GRADIENTS[checkinTone] } : undefined}
+                    >
+                      {allCheckedIn ? (
+                        <HiOutlineCheckCircle className="w-7 h-7 mx-auto mb-2" />
+                      ) : checkinDisabled ? (
+                        <HiOutlineClock className="w-7 h-7 mx-auto mb-2" />
+                      ) : (
+                        <HiOutlineQrCode className="w-7 h-7 mx-auto mb-2" />
+                      )}
+                      <span className="text-base font-bold block">{checkinLabel}</span>
+                      <span className={`text-xs mt-1 block ${(!checkinDisabled || allCheckedIn) ? 'text-white/75' : 'text-slate-400'}`}>{checkinSubtitle}</span>
+                    </button>
                     {showCheckout && (
                       <button
                         onClick={handleCheckout}
-                        disabled={checkingOut || eligibleForCheckoutCount === 0}
-                        className={actionButtonClass(eligibleForCheckoutCount > 0)}
-                        style={eligibleForCheckoutCount > 0 ? { background: GRADIENTS[checkoutTone] } : undefined}
+                        disabled={allCheckedOut || checkingOut}
+                        className={actionButtonClass(!allCheckedOut)}
+                        style={!allCheckedOut ? { background: GRADIENTS[checkoutTone] } : undefined}
                       >
-                        <HiOutlineArrowRightOnRectangle className="w-7 h-7 mx-auto mb-2" />
-                        <span className="text-base font-bold block">
-                          {checkingOut ? 'Checking out…' : `Check Out All (${eligibleForCheckoutCount})`}
-                        </span>
-                        <span className={`text-xs mt-1 block ${eligibleForCheckoutCount > 0 ? 'text-white/75' : 'text-slate-400'}`}>
-                          Picking up now
+                        {allCheckedOut ? (
+                          <HiOutlineCheckCircle className="w-7 h-7 mx-auto mb-2" />
+                        ) : (
+                          <HiOutlineArrowRightOnRectangle className="w-7 h-7 mx-auto mb-2" />
+                        )}
+                        <span className="text-base font-bold block">{allCheckedOut ? 'Checked Out' : checkingOut ? 'Checking out…' : 'Check Out'}</span>
+                        <span className={`text-xs mt-1 block ${!allCheckedOut ? 'text-white/75' : 'text-slate-400'}`}>
+                          {allCheckedOut ? "You're all set" : 'Picking up now'}
                         </span>
                       </button>
                     )}
@@ -874,7 +821,6 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                 );
               })()}
             </article>
-            )}
 
             {event.description && (
               <article className="bg-white border border-slate-200 rounded-2xl p-6">
