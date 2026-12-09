@@ -1408,16 +1408,6 @@ export default function ItemsRegisterClient({
         const registeredRoster = existingRegistration.participants
           .filter((p) => p.name?.trim())
           .map((p) => (p.age ? `${p.name} (${p.age})` : p.name));
-        // Same "did they pick a real Activity" check the server enforces
-        // (assertActivitySelected) and the items step itself uses
-        // (canContinueFromItems) — a pre-fix registration can be sitting
-        // here with only General Attendance selected and nothing to show
-        // anything is wrong, so this screen needs its own copy of the check.
-        const hasEnabledActivityItem = items.some(
-          (it) => it.isActivity && it.enabled && (isMember ? it.visibleToMembers !== false : it.visibleToGuests !== false),
-        );
-        const hasActivitySelected = activeSelections.some((s) => items.find((it) => it.id === s.itemId)?.isActivity);
-        const missingRequiredActivity = activitySelectionRequired && hasEnabledActivityItem && !hasActivitySelected;
         return (
           <div className="bg-white rounded-xl p-6 border border-slate-200">
             <div className="w-12 h-12 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-3">
@@ -1425,15 +1415,6 @@ export default function ItemsRegisterClient({
             </div>
             <h2 className="text-sm font-semibold text-slate-900 text-center mb-2">You&apos;re Registered</h2>
             <p className="text-xs text-slate-500 text-center mb-4">Here&apos;s your current registration for this event.</p>
-            {missingRequiredActivity && (
-              <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4 flex items-start gap-2">
-                <HiOutlineExclamationTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                <p className="text-xs text-amber-800">
-                  <span className="font-semibold">Action Required —</span> you haven&apos;t selected {/^[aeiou]/i.test(terminology.activityNoun) ? 'an' : 'a'} {terminology.activityNoun.toLowerCase()} yet.
-                  {event.selfServiceEditEnabled ? ' Edit your registration below to pick one before the event.' : ' Please contact the committee to pick one before the event.'}
-                </p>
-              </div>
-            )}
             <div className="bg-slate-50 rounded-lg p-4 space-y-2 text-sm mb-4">
               <div className="flex justify-between">
                 <span className="text-slate-500">Name</span>

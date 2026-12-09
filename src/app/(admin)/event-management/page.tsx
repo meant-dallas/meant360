@@ -53,7 +53,6 @@ interface EventRecord {
   selfServiceEditEnabled: string;
   selfServiceCancelEnabled: string;
   cancelRefundEnabled: string;
-  requirePreRegistration: string;
   registrationModel: string;
   items: string;
 }
@@ -77,7 +76,6 @@ const emptyForm = {
   selfServiceEditEnabled: 'false',
   selfServiceCancelEnabled: 'false',
   cancelRefundEnabled: 'false',
-  requirePreRegistration: 'false',
 };
 
 // Uppercase eyebrow label used to separate the modal into logical groups.
@@ -196,7 +194,6 @@ export default function EventsPage() {
       selfServiceEditEnabled: record.selfServiceEditEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
       selfServiceCancelEnabled: record.selfServiceCancelEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
       cancelRefundEnabled: record.cancelRefundEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
-      requirePreRegistration: record.requirePreRegistration?.toLowerCase() === 'true' ? 'true' : 'false',
     });
     setPricing(parsePricingRules(record.pricingRules));
     setGuestPolicy(parseGuestPolicy(record.guestPolicy || ''));
@@ -229,7 +226,6 @@ export default function EventsPage() {
       selfServiceEditEnabled: 'false',
       selfServiceCancelEnabled: 'false',
       cancelRefundEnabled: 'false',
-      requirePreRegistration: 'false',
     });
     setPricing(parsePricingRules(record.pricingRules));
     setGuestPolicy(parseGuestPolicy(record.guestPolicy || ''));
@@ -549,21 +545,6 @@ export default function EventsPage() {
               <label htmlFor="cancelRefundEnabled" className="cursor-pointer">
                 <span className="text-sm font-medium text-gray-900 dark:text-gray-100">Refund Allowed</span>
                 <p className="text-xs text-gray-500 dark:text-gray-400">Automatically refunds PayPal/Square payments on a self-service cancellation. Admin-initiated cancellations always require a manual refund regardless of this setting.</p>
-              </label>
-            </div>
-
-            {/* Require Pre-Registration Toggle */}
-            <div className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                id="requirePreRegistration"
-                checked={form.requirePreRegistration?.toLowerCase() === 'true'}
-                onChange={(e) => setForm({ ...form, requirePreRegistration: e.target.checked ? 'true' : 'false' })}
-                className="mt-0.5 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-              />
-              <label htmlFor="requirePreRegistration" className="cursor-pointer">
-                <span className="text-sm font-medium text-gray-900 dark:text-gray-100">Require Pre-Registration</span>
-                <p className="text-xs text-gray-500 dark:text-gray-400">Blocks walk-in check-in — only attendees who registered in advance can check in.</p>
               </label>
             </div>
 

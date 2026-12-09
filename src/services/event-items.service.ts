@@ -80,13 +80,6 @@ export class PaymentRequiredError extends Error {
   }
 }
 
-export class ActivitySelectionMissingError extends Error {
-  constructor() {
-    super('No Activity has been selected for this registration. Please edit the registration to select one before checking in.');
-    this.name = 'ActivitySelectionMissingError';
-  }
-}
-
 export class GuestEmailDomainNotAllowedError extends Error {
   constructor(allowedDomains: string[]) {
     super(`This event only accepts guest registrations from ${allowedDomains.join(', ')} email addresses.`);
@@ -119,20 +112,6 @@ export class RegistrationCancelledError extends Error {
   constructor() {
     super('This registration has been cancelled.');
     this.name = 'RegistrationCancelledError';
-  }
-}
-
-export class WalkInNotAllowedError extends Error {
-  constructor() {
-    super('Walk-in check-in is not allowed for this event — pre-registration is required. Please contact the committee for assistance.');
-    this.name = 'WalkInNotAllowedError';
-  }
-}
-
-export class WalkInActivityRequiredError extends Error {
-  constructor() {
-    super('Please select at least one Activity before checking in as a walk-in.');
-    this.name = 'WalkInActivityRequiredError';
   }
 }
 
@@ -247,7 +226,6 @@ export async function getItemsEventPublicDetail(eventId: string) {
     maxAttendeesPerRegistration: catalog.maxAttendeesPerRegistration ?? null,
     allowGuests: catalog.allowGuests,
     activitySelectionRequired: !!catalog.activitySelectionRequired,
-    requirePreRegistration: event.requirePreRegistration === 'true',
     discountRules: {
       siblingDiscount: catalog.siblingDiscount,
       multiEventDiscount: catalog.multiEventDiscount,
@@ -1223,13 +1201,8 @@ export async function updateItemsRegistration(
   for (const sel of oldActiveSelections) {
     await eventRegistrationItemSelectionRepository.update(sel.id, { status: 'cancelled', cancelledAt: now });
   }
-  // Captured so the response can hand the caller the authoritative,
-  // freshly-assigned ids below — these rows are brand new (old ones were
-  // just cancelled above), so any id a caller already had in hand for this
-  // registration's item selections is now stale.
-  const createdItemSelections = [];
   for (const sel of resolvedSelections) {
-    createdItemSelections.push(await eventRegistrationItemSelectionRepository.create({
+    await eventRegistrationItemSelectionRepository.create({
       registrationId,
       itemId: sel.item.id,
       itemName: sel.item.name,
@@ -1238,22 +1211,16 @@ export async function updateItemsRegistration(
       customFieldResponses: (sel.customFieldResponses ?? {}) as Prisma.InputJsonValue,
       entryTypeKey: sel.entryTypeKey || '',
       participantNames: sel.participants ?? undefined,
-    }));
+    });
   }
 
   // Replace participants wholesale — editing doesn't try to preserve
-  // check-in state across a full attendee-list swap. Captured for the same
-  // reason as createdItemSelections above: a caller holding this
-  // registration's OLD participant ids (e.g. mid check-in) needs the new
-  // ones back, or a subsequent action naming one by id (check-in, "already
-  // selected" state) fails with "Participant not found" against a row that
-  // no longer exists.
+  // check-in state across a full attendee-list swap.
   await prisma.eventRegistrationParticipant.deleteMany({ where: { registrationId } });
-  const createdParticipants = [];
   for (const p of input.participants) {
-    createdParticipants.push(await eventRegistrationParticipantRepository.create({
-      registrationId, name: p.name, age: p.age || '', isParticipant: p.isParticipant ?? false,
-    }));
+    await prisma.eventRegistrationParticipant.create({
+      data: { registrationId, name: p.name, age: p.age || '', isParticipant: p.isParticipant ?? false },
+    });
   }
 
   const updateData: Record<string, unknown> = {
@@ -1397,7 +1364,7 @@ export async function updateItemsRegistration(
     registrationId,
   });
 
-  return { registration: updated, participants: createdParticipants, itemSelections: createdItemSelections, refundOutcome };
+  return { registration: updated, refundOutcome };
 }
 
 export async function getItemsRegistrationsForEvent(eventId: string) {
@@ -1501,29 +1468,6 @@ async function resolveRegistrationForCheckin(
   return registration;
 }
 
-// GA-only registrations (no real Activity picked — see
-// ActivitySelectionMissingError) can still have totalPrice = 0, so the
-// payment gate doesn't catch them. Shared by both the single and batch
-// check-in paths so a self-service check-in can't skip this by hitting the
-// single-participant endpoint instead of checkin-batch.
-async function assertRequiredActivitySelected(registration: Record<string, string>): Promise<void> {
-  const event = await eventRepository.findById(registration.eventId);
-  const catalog = event ? parseItemCatalog(event.items) : null;
-  if (!catalog?.activitySelectionRequired) return;
-
-  const isMember = !!registration.memberId;
-  const hasEnabledActivityItem = catalog.items.some(
-    (it) => it.isActivity && it.enabled && (isMember ? it.visibleToMembers !== false : it.visibleToGuests !== false),
-  );
-  if (!hasEnabledActivityItem) return;
-
-  const activeSelections = (await eventRegistrationItemSelectionRepository.findByRegistrationId(registration.id))
-    .filter((s) => s.status !== 'cancelled');
-  const itemsById = new Map(catalog.items.map((it) => [it.id, it]));
-  const hasActivitySelection = activeSelections.some((s) => itemsById.get(s.itemId)?.isActivity);
-  if (!hasActivitySelection) throw new ActivitySelectionMissingError();
-}
-
 // recordAttendance (event-engagement/points bookkeeping, keyed by the
 // registrant's own email — not per named participant) and logActivity (the
 // audit log) never gate the check-in itself; nothing downstream needs
@@ -1577,7 +1521,7 @@ function sendCheckinFieldsEmailInBackground(registration: Record<string, string>
 export async function checkinItemsParticipant(
   registrationId: string,
   participantId: string,
-  opts: { membershipRenewal?: MembershipRenewalInput; skipMembershipCheck?: boolean; skipActivityCheck?: boolean } = {},
+  opts: { membershipRenewal?: MembershipRenewalInput; skipMembershipCheck?: boolean } = {},
 ) {
   // Independent of each other — no reason to wait on the registration/
   // membership gate before even looking up the participant.
@@ -1586,8 +1530,6 @@ export async function checkinItemsParticipant(
     eventRegistrationParticipantRepository.findById(participantId),
   ]);
   if (!participant || participant.registrationId !== registrationId) throw new NotFoundError('Participant');
-
-  if (!opts.skipActivityCheck) await assertRequiredActivitySelected(registration);
 
   if (participant.checkedInAt) return participant; // idempotent
 
@@ -1662,7 +1604,7 @@ export async function bulkUpdateItemsParticipantAssignedFields(
 export async function checkinItemsParticipants(
   registrationId: string,
   participantIds: string[],
-  opts: { membershipRenewal?: MembershipRenewalInput; skipMembershipCheck?: boolean; skipPaymentCheck?: boolean; skipActivityCheck?: boolean; payment?: CheckinPaymentInput } = {},
+  opts: { membershipRenewal?: MembershipRenewalInput; skipMembershipCheck?: boolean; skipPaymentCheck?: boolean; payment?: CheckinPaymentInput } = {},
 ): Promise<{ checkedIn: Record<string, string>[]; failed: { participantId: string; error: string }[] }> {
   if (participantIds.length === 0) return { checkedIn: [], failed: [] };
 
@@ -1695,11 +1637,6 @@ export async function checkinItemsParticipants(
       });
     }
   }
-
-  // skipActivityCheck is staff-only, same bypass philosophy as
-  // skipPaymentCheck just above — front-desk staff can see the registration
-  // and decide, self-service check-in can't.
-  if (!opts.skipActivityCheck) await assertRequiredActivitySelected(registration);
 
   const checkedInAt = new Date().toISOString();
 
@@ -1944,27 +1881,9 @@ export async function createWalkInRegistration(eventId: string, input: {
   membershipRenewal?: MembershipRenewalInput;
 }) {
   const event = await requireItemsEvent(eventId);
-  if (event.requirePreRegistration === 'true') throw new WalkInNotAllowedError();
   const catalog = parseItemCatalog(event.items);
   const gaItem = catalog.items.find((it) => it.isGeneralAttendance && it.enabled);
   const contactName = input.participants[0]?.name || '';
-
-  // A walk-in must pick at least one real Activity whenever this event
-  // offers one — otherwise staff could collect only the (often free/cheap)
-  // General Attendance fee and never charge for the Activity the person
-  // actually came for. Enforced client-side already (walkInActivitySelectionMissing
-  // in ItemsCheckinClient.tsx), independent of catalog.activitySelectionRequired
-  // (which only governs the full ahead-of-time register flow) — this is the
-  // server-side backstop for a direct API call that skips the UI.
-  const isWalkInMember = !!input.memberId;
-  const hasEnabledActivityItemForWalkIn = catalog.items.some(
-    (it) => it.isActivity && it.enabled && (isWalkInMember ? it.visibleToMembers !== false : it.visibleToGuests !== false),
-  );
-  if (hasEnabledActivityItemForWalkIn) {
-    const itemsById = new Map(catalog.items.map((it) => [it.id, it]));
-    const hasActivitySelection = (input.itemSelections || []).some((s) => itemsById.get(s.itemId)?.isActivity);
-    if (!hasActivitySelection) throw new WalkInActivityRequiredError();
-  }
 
   const registration = await createItemsRegistration(eventId, {
     memberId: input.memberId || '',
