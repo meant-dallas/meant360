@@ -42,6 +42,8 @@ export default async function CheckinPage({ params }: PageProps) {
         event={itemsDetail.event}
         terminology={itemsDetail.terminology}
         items={itemsDetail.items}
+        activitySelectionRequired={itemsDetail.activitySelectionRequired}
+        allowWalkInCheckin={itemsDetail.event.allowWalkInCheckin}
         discountRules={itemsDetail.discountRules}
         remainingTotalActivitySlots={itemsDetail.remainingTotalActivitySlots}
         maxTotalActivitySlots={itemsDetail.maxTotalActivitySlots}

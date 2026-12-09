@@ -244,6 +244,7 @@ export const eventCreateSchema = z.object({
   selfServiceCancelEnabled: z.string().default('false'),
   cancelRefundEnabled: z.string().default('false'),
   checkoutEnabled: z.string().default('false'),
+  allowWalkInCheckin: z.string().default('true'),
   registrationModel: z.enum(['legacy', 'items']).default('legacy'),
   items: z.string().default(''),
 });
@@ -435,6 +436,20 @@ export const itemsCheckinBatchSchema = z.object({
 // Event.checkoutEnabled.
 export const itemsCheckoutBatchSchema = z.object({
   participantIds: z.array(z.string().min(1)).min(1, 'At least one attendee is required'),
+});
+
+// Admin/committee-only direct edit of status + payment fields on an items
+// registration, bypassing the item-selection recompute in
+// itemsRegistrationUpdateSchema — see adminUpdateItemsRegistration.
+// 'cancelled' is deliberately not a valid registrationStatus value here;
+// that goes through itemsCancelRegistrationSchema instead since it's
+// refund-aware.
+export const itemsRegistrationAdminUpdateSchema = z.object({
+  registrationStatus: z.enum(['confirmed', 'waitlist']),
+  paymentStatus: z.string().default(''),
+  paymentMethod: z.string().default(''),
+  transactionId: z.string().default(''),
+  totalPrice: z.string().optional(),
 });
 
 export const itemsCancelSelectionSchema = z.object({

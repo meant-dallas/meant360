@@ -316,6 +316,13 @@ model Event {
   // exam event where a parent drops off and must separately check out when
   // picking up). Off by default — most events have no checkout step at all.
   checkoutEnabled          String @default("")
+  // Whether staff can check in someone with NO prior registration at all
+  // ("Check In as Walk-in") and create+pay for a brand-new registration on
+  // the spot. Defaults to allowed ("true") — only an explicit "false" (an
+  // admin opt-out, e.g. a capacity-sensitive event requiring
+  // pre-registration) blocks it. Opposite default-polarity from the other
+  // feature flags above, which are opt-in.
+  allowWalkInCheckin       String @default("true")
   createdAt              String @default("")
   updatedAt              String @default("")
 

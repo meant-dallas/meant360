@@ -52,8 +52,8 @@ export class GuestsNotAllowedError extends Error {
 // client's own guard) could "complete" registration having picked no actual
 // Activity at all.
 export class ActivitySelectionRequiredError extends Error {
-  constructor() {
-    super('Please select at least one activity before submitting.');
+  constructor(message = 'Please select at least one activity before submitting.') {
+    super(message);
     this.name = 'ActivitySelectionRequiredError';
   }
 }
@@ -112,6 +112,18 @@ export class RegistrationCancelledError extends Error {
   constructor() {
     super('This registration has been cancelled.');
     this.name = 'RegistrationCancelledError';
+  }
+}
+
+// Fires when createWalkInRegistration is called for an event whose catalog
+// has allowWalkInCheckin explicitly set to false — door staff may not
+// improvise a brand-new registration for someone with no prior sign-up.
+// Only guards creating a NEW registration; it does not affect adding a
+// walk-in attendee to an already-found one (addWalkInAttendee).
+export class WalkInNotAllowedError extends Error {
+  constructor() {
+    super('Walk-in check-in is not allowed for this event. Please register ahead of time.');
+    this.name = 'WalkInNotAllowedError';
   }
 }
 
@@ -727,6 +739,33 @@ function assertActivitySelected(
   if (!hasEnabledActivityItem) return;
   const hasActivitySelection = resolvedSelections.some((s) => s.item.isActivity);
   if (!hasActivitySelection) throw new ActivitySelectionRequiredError();
+}
+
+/**
+ * Same "at least one Activity selected" rule as assertActivitySelected
+ * above, but evaluated at check-in time against a registration's already-
+ * stored item selections instead of a fresh submission's resolved ones —
+ * catches a registration that predates this toggle (or was otherwise saved
+ * without a required Activity, e.g. a GA-only $0 registration) before it
+ * gets checked in, rather than letting the gap ride silently forever. No
+ * bypass for staff, same as the payment check right below this one — the
+ * fix is to add the missing Activity via Edit, not to check in anyway.
+ */
+function assertActivitySelectedAtCheckin(
+  catalog: Pick<ReturnType<typeof parseItemCatalog>, 'items' | 'activitySelectionRequired'>,
+  activeSelections: Record<string, string>[],
+  isMember: boolean,
+): void {
+  if (!catalog.activitySelectionRequired) return;
+  const hasEnabledActivityItem = catalog.items.some(
+    (it) => it.isActivity && it.enabled && (isMember ? it.visibleToMembers !== false : it.visibleToGuests !== false),
+  );
+  if (!hasEnabledActivityItem) return;
+  const itemsById = new Map(catalog.items.map((it) => [it.id, it]));
+  const hasActivitySelection = activeSelections.some((sel) => itemsById.get(sel.itemId)?.isActivity);
+  if (!hasActivitySelection) {
+    throw new ActivitySelectionRequiredError('This registration is missing a required activity — add one via Edit before checking in.');
+  }
 }
 
 /**
@@ -1367,6 +1406,71 @@ export async function updateItemsRegistration(
   return { registration: updated, refundOutcome };
 }
 
+/**
+ * Admin/committee-only direct edit of a registration's status + payment
+ * fields, without touching its item selections or participants — the
+ * items-model counterpart to the legacy admin dashboard's "Edit
+ * Registration" modal (status dropdown + payment fields), which items-model
+ * registrations had no lightweight equivalent of until now (only the full
+ * item-selection-recompute path in updateItemsRegistration above, or the
+ * refund-aware cancelItemsRegistrationWithRefund). 'cancelled' is
+ * deliberately not a valid registrationStatus value here — that goes
+ * through cancelItemsRegistrationWithRefund instead, since it needs to
+ * trigger a refund. No capacity re-check when promoting off the waitlist,
+ * same trust level as the legacy admin's equivalent action. Does not create
+ * a FinRawTransaction/income row when marking paid — items-model payments
+ * reconcile against Square/PayPal separately (see
+ * getUnmatchedPaymentsForEvent below), unlike the legacy flow's
+ * createIncomeFromPayment.
+ */
+export async function adminUpdateItemsRegistration(
+  registrationId: string,
+  input: { registrationStatus: 'confirmed' | 'waitlist'; paymentStatus: string; paymentMethod: string; transactionId: string; totalPrice?: string },
+) {
+  const registration = await eventItemRegistrationRepository.findById(registrationId);
+  if (!registration) throw new NotFoundError('Registration');
+  if (registration.registrationStatus === 'cancelled') throw new RegistrationCancelledError();
+
+  const updateData: Record<string, unknown> = {
+    registrationStatus: input.registrationStatus,
+    paymentStatus: input.paymentStatus,
+    paymentMethod: input.paymentMethod,
+    transactionId: input.transactionId,
+    updatedAt: new Date().toISOString(),
+  };
+  if (input.totalPrice !== undefined) updateData.totalPrice = input.totalPrice;
+
+  const updated = await eventItemRegistrationRepository.update(registrationId, updateData);
+
+  // Book a ledger 'charge' entry only on the unpaid -> paid transition —
+  // matches the entry already written at registration-creation time
+  // (see createItemsRegistration above), so payment history reads the same
+  // regardless of whether "paid" was set at creation or via a later admin edit.
+  if (input.paymentStatus === 'paid' && registration.paymentStatus !== 'paid') {
+    await registrationLedgerRepository.create({
+      eventId: registration.eventId,
+      participantId: registrationId,
+      email: registration.contactEmail,
+      type: 'charge',
+      amount: input.totalPrice ?? registration.totalPrice,
+      method: input.paymentMethod,
+      transactionId: input.transactionId,
+      note: 'Marked paid by admin',
+    });
+  }
+
+  logActivity({
+    userEmail: registration.contactEmail,
+    action: 'update',
+    entityType: 'ItemsRegistration',
+    entityId: registrationId,
+    entityLabel: registration.contactName,
+    description: `Admin updated registration: status=${input.registrationStatus}, payment=${input.paymentStatus || 'unpaid'}${input.paymentMethod ? ` via ${input.paymentMethod}` : ''}`,
+  });
+
+  return updated;
+}
+
 export async function getItemsRegistrationsForEvent(eventId: string) {
   await requireItemsEvent(eventId);
   const registrations = await eventItemRegistrationRepository.findByEventId(eventId);
@@ -1604,7 +1708,7 @@ export async function bulkUpdateItemsParticipantAssignedFields(
 export async function checkinItemsParticipants(
   registrationId: string,
   participantIds: string[],
-  opts: { membershipRenewal?: MembershipRenewalInput; skipMembershipCheck?: boolean; skipPaymentCheck?: boolean; payment?: CheckinPaymentInput } = {},
+  opts: { membershipRenewal?: MembershipRenewalInput; skipMembershipCheck?: boolean; payment?: CheckinPaymentInput } = {},
 ): Promise<{ checkedIn: Record<string, string>[]; failed: { participantId: string; error: string }[] }> {
   if (participantIds.length === 0) return { checkedIn: [], failed: [] };
 
@@ -1613,11 +1717,13 @@ export async function checkinItemsParticipants(
   // A pre-registered party that never paid (or underpaid — e.g. items were
   // added after the fact) owes a balance regardless of member/guest type —
   // same PaymentRequiredError/client-supplies-it-or-gets-blocked shape as
-  // the membership renewal gate just above, one check-in step later.
-  // skipPaymentCheck is staff-only (see the checkin-batch route) — an admin
-  // manually checking people in at the door can see the Paid/Unpaid badge
-  // themselves and is trusted to decide, rather than being blocked here.
-  const owed = !opts.skipPaymentCheck && registration.paymentStatus !== 'paid' && parseAmount(registration.totalPrice) > 0;
+  // the membership renewal gate just above, one check-in step later. Hard
+  // stop for staff too, no bypass — an admin who needs to let someone in
+  // must mark the registration Paid first (adminUpdateItemsRegistration),
+  // not wave them through here. totalPrice already nets out Free (GA-only,
+  // no paid Activity) registrations to 0, so this never blocks a
+  // legitimately free registration regardless of paymentStatus.
+  const owed = registration.paymentStatus !== 'paid' && parseAmount(registration.totalPrice) > 0;
   if (owed) {
     if (!opts.payment) throw new PaymentRequiredError();
     registration = await eventItemRegistrationRepository.update(registrationId, {
@@ -1636,6 +1742,19 @@ export async function checkinItemsParticipants(
         transactionId: opts.payment.transactionId,
       });
     }
+  }
+
+  // Same hard stop as payment above, for the opt-in "must pick a real
+  // Activity" toggle (Event.items.activitySelectionRequired) — catches a
+  // registration that slipped through GA-only (e.g. created before the
+  // toggle was turned on) before it gets checked in. No staff bypass; the
+  // fix is to add the missing Activity via Edit, not to wave them through.
+  const event = await eventRepository.findById(registration.eventId);
+  if (event) {
+    const catalog = parseItemCatalog(event.items);
+    const activeSelections = (await eventRegistrationItemSelectionRepository.findByRegistrationId(registrationId))
+      .filter((s) => s.status !== 'cancelled');
+    assertActivitySelectedAtCheckin(catalog, activeSelections, !!registration.memberId);
   }
 
   const checkedInAt = new Date().toISOString();
@@ -1881,6 +2000,7 @@ export async function createWalkInRegistration(eventId: string, input: {
   membershipRenewal?: MembershipRenewalInput;
 }) {
   const event = await requireItemsEvent(eventId);
+  if (event.allowWalkInCheckin === 'false') throw new WalkInNotAllowedError();
   const catalog = parseItemCatalog(event.items);
   const gaItem = catalog.items.find((it) => it.isGeneralAttendance && it.enabled);
   const contactName = input.participants[0]?.name || '';

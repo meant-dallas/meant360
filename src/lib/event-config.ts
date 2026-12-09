@@ -363,24 +363,36 @@ export interface RegistrationFeatureFlags {
   // Whether this event tracks pickup/checkout after check-in — see
   // Event.checkoutEnabled.
   checkoutEnabled: boolean;
+  // Whether staff can check in someone with NO prior registration at all
+  // ("Check In as Walk-in" on the not_found step) and create+pay for a
+  // brand-new registration on the spot. Unlike the other flags here, this
+  // one defaults ON (blank/undefined = true) — walk-ins have always been
+  // allowed, so only an explicit 'false' turns them off, e.g. for a
+  // capacity-sensitive event that requires pre-registration. Does NOT
+  // affect "Add walk-in" on an already-found registration — that only
+  // grows an existing party's headcount, not creates a new one.
+  allowWalkInCheckin: boolean;
 }
 
 /**
- * Resolve the self-service edit / cancel / refund / checkout feature flags
- * for an event. Plain per-event booleans — off unless the admin form has
- * explicitly saved `'true'` for this event (same pattern as
- * registrationOpen/showOnPortal).
+ * Resolve the self-service edit / cancel / refund / checkout / walk-in
+ * feature flags for an event. Plain per-event booleans — off unless the
+ * admin form has explicitly saved `'true'` for this event (same pattern as
+ * registrationOpen/showOnPortal), except allowWalkInCheckin which is on
+ * unless explicitly saved `'false'` (see field doc above).
  */
 export function resolveRegistrationFeatures(event: {
   selfServiceEditEnabled?: string;
   selfServiceCancelEnabled?: string;
   cancelRefundEnabled?: string;
   checkoutEnabled?: string;
+  allowWalkInCheckin?: string;
 }): RegistrationFeatureFlags {
   return {
     selfServiceEditEnabled: event.selfServiceEditEnabled === 'true',
     selfServiceCancelEnabled: event.selfServiceCancelEnabled === 'true',
     cancelRefundEnabled: event.cancelRefundEnabled === 'true',
     checkoutEnabled: event.checkoutEnabled === 'true',
+    allowWalkInCheckin: event.allowWalkInCheckin !== 'false',
   };
 }
