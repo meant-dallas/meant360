@@ -1,6 +1,6 @@
 import { notFound, redirect } from 'next/navigation';
 import { Metadata } from 'next';
-import { getItemsEventPublicDetail, getItemsEventHomeDetail } from '@/services/event-items.service';
+import { getItemsEventPublicDetail } from '@/services/event-items.service';
 import { getPublicSponsors } from '@/services/sponsors.service';
 import { eventRepository } from '@/repositories';
 import type { PublicSponsor } from '@/types';
@@ -14,9 +14,13 @@ interface PageProps {
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  // Deliberately avoids getItemsEventPublicDetail — that does per-item
+  // capacity queries plus settingRepository.getAll()/eventRepository.findAll(),
+  // and running it a second time (on top of the page body's call) was
+  // doubling the Confirm Identity navigation's DB round trips.
   try {
-    const itemsDetail = await getItemsEventPublicDetail(params.eventId);
-    return { title: `${itemsDetail.event.name} - Event Portal | MEANT` };
+    const bare = await eventRepository.findById(params.eventId);
+    return { title: bare ? `${bare.name} - Event Portal | MEANT` : 'Event Portal | MEANT' };
   } catch {
     return { title: 'Event Portal | MEANT' };
   }
@@ -31,13 +35,7 @@ export default async function ConfirmIdentityPage({ params }: PageProps) {
   if (!bare) notFound();
   if (bare.registrationModel !== 'items') redirect(`/events/${params.eventId}/home`);
 
-  // getItemsEventPublicDetail doesn't carry capacity/spotsRemaining (only
-  // getItemsEventHomeDetail computes those) — fetched separately rather than
-  // widening the shared public-detail service used by register/checkin too.
-  const [itemsDetail, homeDetail] = await Promise.all([
-    getItemsEventPublicDetail(params.eventId),
-    getItemsEventHomeDetail(params.eventId),
-  ]);
+  const itemsDetail = await getItemsEventPublicDetail(params.eventId);
 
   let sponsors: { eventSponsors: PublicSponsor[]; generalSponsors: PublicSponsor[] } = { eventSponsors: [], generalSponsors: [] };
   try {
@@ -50,11 +48,7 @@ export default async function ConfirmIdentityPage({ params }: PageProps) {
   return (
     <ConfirmIdentityClient
       eventId={params.eventId}
-      event={{
-        ...itemsDetail.event,
-        capacity: homeDetail.capacity,
-        spotsRemaining: homeDetail.spotsRemaining,
-      }}
+      event={itemsDetail.event}
       terminology={itemsDetail.terminology}
       sponsors={sponsors}
       items={itemsDetail.items}

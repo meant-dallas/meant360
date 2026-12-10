@@ -148,7 +148,7 @@ export default function PaymentForm({
   const hasAlternativePaymentMethod = Boolean(showSquare || showZelle || showReaderProvider);
   const paypalFallbackSuffix = hasAlternativePaymentMethod
     ? ' Please try another payment method below.'
-    : ' Please contact us at info@meantdallas.org for help completing your registration.';
+    : ' Please contact us at communications@meant.org for help completing your registration.';
 
   const shouldRender = PAYMENTS_ENABLED && combinedAmount > 0;
 
@@ -582,7 +582,7 @@ export default function PaymentForm({
                       : (
                         <>
                           PayPal isn&apos;t available right now. Please retry, or contact us at{' '}
-                          <a href="mailto:info@meantdallas.org" className="underline">info@meantdallas.org</a>{' '}
+                          <a href="mailto:communications@meant.org" className="underline">communications@meant.org</a>{' '}
                           for help completing your registration.
                         </>
                       )}

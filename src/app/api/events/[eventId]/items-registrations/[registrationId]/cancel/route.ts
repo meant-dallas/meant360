@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { jsonResponse, errorResponse, validateBody, isRegistrationOwnerOrStaff, getSessionRole } from '@/lib/api-helpers';
 import { itemsCancelRegistrationSchema } from '@/types/schemas';
-import { cancelItemsRegistrationWithRefund, SelfServiceCancelDisabledError } from '@/services/event-items.service';
+import { cancelItemsRegistrationWithRefund, SelfServiceCancelDisabledError, AlreadyCheckedInError } from '@/services/event-items.service';
 import { eventItemRegistrationRepository } from '@/repositories';
 import { NotFoundError } from '@/services/crud.service';
 
@@ -37,6 +37,7 @@ export async function POST(
   } catch (error) {
     if (error instanceof NotFoundError) return errorResponse(error.message, 404);
     if (error instanceof SelfServiceCancelDisabledError) return errorResponse(error.message, 403);
+    if (error instanceof AlreadyCheckedInError) return errorResponse(error.message, 409);
     console.error('POST /api/events/[eventId]/items-registrations/[registrationId]/cancel error:', error);
     return errorResponse('Failed to cancel registration', 500, error);
   }

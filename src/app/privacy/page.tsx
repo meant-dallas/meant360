@@ -95,7 +95,7 @@ export default function PrivacyPolicyPage() {
             <h2 className="text-lg font-semibold text-white mb-3">9. Contact Us</h2>
             <p>
               If you have questions about this Privacy Policy or your personal data, please contact us at{' '}
-              <a href="mailto:info@meantdallas.org" className="text-blue-400 hover:text-blue-300">info@meantdallas.org</a>.
+              <a href="mailto:communications@meant.org" className="text-blue-400 hover:text-blue-300">communications@meant.org</a>.
             </p>
           </section>
         </div>

@@ -401,16 +401,33 @@ export function collectGeneralAttendanceWaivedNames(selections: GeneralAttendanc
   return waived;
 }
 
+export interface RosterChargeInput {
+  name: string;
+  age?: string;
+}
+
+// A blank/unparseable age is always treated as above the threshold
+// (chargeable) — age is optional on the roster, so we'd rather bill-then-
+// reconcile than silently waive someone who just didn't fill one in.
+function isAboveChargeAgeThreshold(age: string | undefined, chargeAboveAge: number | undefined): boolean {
+  if (chargeAboveAge === undefined) return true;
+  const parsed = parseInt((age || '').trim(), 10);
+  return isNaN(parsed) || parsed > chargeAboveAge;
+}
+
 /**
- * How many of `rosterNames` are NOT in `waivedNames` — the per_participant
- * General Attendance headcount that should actually be charged. Blank names
- * are never counted (mirrors every other roster-counting site in the app).
+ * How many of `roster` are chargeable for a per_participant General
+ * Attendance item — not in `waivedNames` (an Activity entry already covers
+ * their attendance) AND, if `chargeAboveAge` is set, older than that age.
+ * Blank names are never counted (mirrors every other roster-counting site
+ * in the app).
  */
-export function countUnwaivedRosterNames(rosterNames: string[], waivedNames: Set<string>): number {
+export function countUnwaivedRosterNames(roster: RosterChargeInput[], waivedNames: Set<string>, chargeAboveAge?: number): number {
   let count = 0;
-  for (const name of rosterNames) {
-    const trimmed = name.trim().toLowerCase();
-    if (trimmed && !waivedNames.has(trimmed)) count++;
+  for (const p of roster) {
+    const trimmed = p.name.trim().toLowerCase();
+    if (!trimmed || waivedNames.has(trimmed)) continue;
+    if (isAboveChargeAgeThreshold(p.age, chargeAboveAge)) count++;
   }
   return count;
 }

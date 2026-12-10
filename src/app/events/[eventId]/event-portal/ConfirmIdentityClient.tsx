@@ -12,11 +12,13 @@ import OtpInput from '@/components/ui/OtpInput';
 import { StatusBadge, initials } from '@/components/events/StatusBadge';
 import { SponsorGroupList } from '@/components/events/EventSponsorsSection';
 import { EventDescription } from '@/components/events/EventDescription';
-import type { ItemsTerminology, PublicSponsor, ItemConfig } from '@/types';
+import toast from 'react-hot-toast';
+import type { ItemsTerminology, PublicSponsor, ItemConfig, ParticipantFieldConfig } from '@/types';
 import {
   HiOutlineEnvelope, HiOutlineLockClosed, HiOutlineExclamationTriangle, HiOutlineTicket,
-  HiOutlinePencilSquare, HiOutlineXCircle, HiOutlineQrCode, HiOutlineCheckCircle, HiArrowLeft, HiArrowRight,
+  HiOutlinePencilSquare, HiOutlineXCircle, HiOutlineQrCode, HiArrowLeft, HiArrowRight,
   HiOutlineCalendarDays, HiOutlineMapPin, HiOutlineCheckBadge, HiOutlineClock, HiOutlineUserCircle,
+  HiOutlineArrowRightOnRectangle,
 } from 'react-icons/hi2';
 
 // Hero-chip colors for member status — intentionally fixed/semantic (not
@@ -35,6 +37,68 @@ interface LookupParticipant {
   name: string;
   age: string;
   checkedInAt: string;
+  checkedOutAt?: string;
+  assignedFields?: string;
+}
+
+// Registrant-facing — only shows fields the admin marked Visible on Portal
+// (see ParticipantFieldConfig.visibleOnPortal). Staff-only fields (e.g. a
+// result not yet released) may still be present in the raw JSON but are
+// deliberately never rendered here, unlike the admin/check-in views which
+// show every defined field regardless of this flag. Returns structured
+// entries (not a joined string) so the caller can render each as its own
+// prominent badge rather than a line of muted text indistinguishable from
+// Age — this is the operational info a parent actually needs to act on
+// (which room, which bus), so it should read as the opposite of an
+// afterthought.
+function getPortalAssignedFields(json: string | undefined, portalFields: ParticipantFieldConfig[]): { label: string; value: string }[] {
+  if (!json || portalFields.length === 0) return [];
+  try {
+    const parsed = JSON.parse(json);
+    if (typeof parsed !== 'object' || parsed === null) return [];
+    return portalFields
+      .map((f) => ({ label: f.label, value: (parsed as Record<string, unknown>)[f.key] }))
+      .filter((f): f is { label: string; value: string | number } => f.value !== '' && f.value != null)
+      .map((f) => ({ label: f.label, value: String(f.value) }));
+  } catch {
+    return [];
+  }
+}
+
+interface ActivityFieldBox {
+  itemLabel: string;
+  fields: { label: string; value: string | null }[];
+}
+
+// For one GA-roster participant, finds every active Activity entry they're
+// named on (matched by name, same convention as the GA-waiver matching
+// elsewhere in this app) where that Activity has portal-visible
+// participantFieldDefs configured — see ItemConfig.participantFieldDefs.
+// Unlike event-level assignedFields (one blob per person), these live on
+// the entry's own participant record, since the same person entered in two
+// Activities needs a different value in each (different room per competition).
+function getActivityFieldBoxes(participantName: string, itemSelections: LookupItemSelection[], items: ItemConfig[]): ActivityFieldBox[] {
+  const boxes: ActivityFieldBox[] = [];
+  for (const sel of itemSelections) {
+    if (sel.status === 'cancelled') continue;
+    const item = items.find((it) => it.id === sel.itemId);
+    if (!item?.isActivity) continue;
+    const portalDefs = (item.participantFieldDefs || []).filter((f) => f.visibleOnPortal);
+    if (portalDefs.length === 0) continue;
+
+    let entries: { name?: string; assignedFields?: Record<string, unknown> }[] = [];
+    try { entries = sel.participantNames ? JSON.parse(sel.participantNames) : []; } catch { continue; }
+    const match = entries.find((e) => e.name === participantName);
+    if (!match) continue;
+
+    const entryType = sel.entryTypeKey ? item.entryTypes?.find((et) => et.key === sel.entryTypeKey) : undefined;
+    const fields = portalDefs.map((def) => {
+      const v = match.assignedFields?.[def.key];
+      return { label: def.label, value: v !== '' && v != null ? String(v) : null };
+    });
+    boxes.push({ itemLabel: entryType ? `${item.name} (${entryType.label})` : item.name, fields });
+  }
+  return boxes;
 }
 
 interface LookupItemSelection {
@@ -55,6 +119,7 @@ interface LookupData {
   requiresRenewal?: boolean;
   memberName?: string;
   existingRegistration: {
+    id?: string;
     registrationStatus: string;
     contactName?: string;
     paymentStatus?: string;
@@ -72,13 +137,13 @@ interface ConfirmIdentityClientProps {
     categoryLogoUrl?: string;
     categoryBgColor?: string;
     registrationOpen: boolean;
-    capacity?: number;
-    spotsRemaining?: number;
     venue?: string;
     eventTime?: string;
     highlightTags?: string[];
     selfServiceEditEnabled?: boolean;
     selfServiceCancelEnabled?: boolean;
+    checkoutEnabled?: boolean;
+    participantFields?: ParticipantFieldConfig[];
   };
   terminology: ItemsTerminology;
   sponsors: { eventSponsors: PublicSponsor[]; generalSponsors: PublicSponsor[] };
@@ -106,7 +171,9 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
   const [requiresRenewal, setRequiresRenewal] = useState(false);
   const [name, setName] = useState('');
   const [hasActiveRegistration, setHasActiveRegistration] = useState(false);
+  const [registrationId, setRegistrationId] = useState('');
   const [allCheckedIn, setAllCheckedIn] = useState(false);
+  const [checkingOut, setCheckingOut] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState('');
   const [participants, setParticipants] = useState<LookupParticipant[]>([]);
   const [itemSelections, setItemSelections] = useState<LookupItemSelection[]>([]);
@@ -117,6 +184,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
     setRequiresRenewal(!!data.requiresRenewal);
     const active = !!data.existingRegistration && data.existingRegistration.registrationStatus !== 'cancelled';
     setHasActiveRegistration(active);
+    setRegistrationId((active && data.existingRegistration?.id) || '');
     const activeParticipants = (active && data.existingRegistration?.participants) || [];
     setParticipants(activeParticipants);
     setItemSelections((active && data.existingRegistration?.itemSelections) || []);
@@ -125,6 +193,51 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
     setName((active && data.existingRegistration?.contactName) || data.memberName || resolvedEmail.split('@')[0]);
     setStep('menu');
   };
+
+  // Everyone who's checked in has also been checked out — only meaningful
+  // once allCheckedIn is true, mirroring that computation.
+  const allCheckedOut = participants.length > 0 && participants.every((p) => !!p.checkedOutAt);
+
+  // Omit participantIds to check out everyone still checked in — used by the
+  // bulk "Check Out" action card. Individual participant rows pass their own
+  // id so a household with multiple participants can check each one out
+  // independently (e.g. kids picked up at different times) instead of being
+  // forced into one all-or-nothing action.
+  const handleCheckout = async (participantIds?: string[]) => {
+    if (checkingOut || !registrationId) return;
+    const ids = participantIds ?? participants.filter((p) => p.checkedInAt && !p.checkedOutAt).map((p) => p.id);
+    if (ids.length === 0) return;
+    setCheckingOut(true);
+    try {
+      const res = await fetch(`/api/events/${eventId}/items-registrations/${registrationId}/checkout-batch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ participantIds: ids }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        const checkedOutIds = new Set((json.data.checkedOut as Record<string, string>[]).map((p) => p.id));
+        setParticipants((prev) => prev.map((p) => (checkedOutIds.has(p.id) ? { ...p, checkedOutAt: new Date().toISOString() } : p)));
+        const failedCount = json.data.failed?.length || 0;
+        if (failedCount > 0) toast.error(`Checked out ${checkedOutIds.size}, ${failedCount} failed`);
+        else toast.success('Checked out');
+      } else {
+        toast.error(json.error || 'Failed to check out');
+      }
+    } catch {
+      toast.error('Failed to check out');
+    } finally {
+      setCheckingOut(false);
+    }
+  };
+
+  // Warms the Edit/Cancel/Check In buttons' destination pages ahead of the
+  // click — without this, router.push (unlike <Link>) never prefetches, so
+  // the whole page bundle/data fetch only starts the moment someone clicks.
+  useEffect(() => {
+    router.prefetch(`/events/${eventId}/register`);
+    router.prefetch(`/events/${eventId}/checkin`);
+  }, [router, eventId]);
 
   const googleFallbackEmail = useGoogleFallbackEmail();
   const [viaGoogleFallback, setViaGoogleFallback] = useState(false);
@@ -318,11 +431,11 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
   }
 
   // ═══ Step: menu — "My Event Pass" dashboard ═══
+  const portalVisibleFields = (event.participantFields || []).filter((f) => f.visibleOnPortal);
   const theme = getEventTheme(event.categoryBgColor);
   const firstName = name.split(' ')[0] || name;
   const checkinLabel = allCheckedIn ? 'Checked In' : !checkinAllowed ? 'Not Open Yet' : (terminology.checkinCta || 'Check In');
   const checkinDisabled = allCheckedIn || !checkinAllowed;
-  const hasCapacity = !!event.capacity && event.capacity > 0;
   const activeItemSelections = itemSelections.filter((s) => s.status !== 'cancelled');
   const itemsById = new Map(items.map((i) => [i.id, i]));
   // Everything the registrant actually entered for one item selection — the
@@ -478,22 +591,83 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
 
         {/* ═══ LAYOUT ═══ */}
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-5 mt-5 items-start">
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             {hasActiveRegistration && participants.length > 0 && (
               <article className="bg-white border border-slate-200 rounded-2xl p-6">
                 <h2 className="text-base font-bold text-slate-900 mb-1">Participants &amp; registrations</h2>
                 <p className="text-xs text-slate-400 mb-4">Named on your registration</p>
-                <div className="grid gap-2.5">
-                  {participants.map((p) => (
-                    <div key={p.id} className="flex items-center gap-3 border border-slate-200 rounded-xl p-3">
-                      <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center font-bold text-sm shrink-0">{initials(p.name)}</div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-bold text-slate-900 truncate">{p.name}</p>
-                        {p.age && <p className="text-xs text-slate-400">Age {p.age}</p>}
+                <div className="grid grid-cols-1 gap-2.5">
+                  {participants.map((p) => {
+                    const assignedFields = getPortalAssignedFields(p.assignedFields, portalVisibleFields);
+                    const activityBoxes = getActivityFieldBoxes(p.name, itemSelections, items);
+                    const hasAnyActivityValue = activityBoxes.some((box) => box.fields.some((f) => f.value != null));
+                    return (
+                      <div key={p.id} className="flex items-stretch gap-3 border border-slate-200 rounded-xl p-3">
+                        <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center font-bold text-sm shrink-0 mt-0.5">{initials(p.name)}</div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="text-sm font-bold text-slate-900 truncate">{p.name}</p>
+                            <StatusBadge tone={p.checkedOutAt ? 'blue' : p.checkedInAt ? 'green' : 'slate'}>
+                              {p.checkedOutAt ? 'Checked out' : p.checkedInAt ? 'Checked in' : 'Registered'}
+                            </StatusBadge>
+                          </div>
+                          {p.age && <p className="text-xs text-slate-400 mt-0.5">Age {p.age}</p>}
+                          {assignedFields.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 mt-2">
+                              {assignedFields.map((f) => (
+                                <span
+                                  key={f.label}
+                                  className="inline-flex items-center gap-1 text-xs font-bold pl-2 pr-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100"
+                                >
+                                  <span className="font-semibold text-indigo-400">{f.label}</span>
+                                  <span className="text-indigo-300">·</span>
+                                  {f.value}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {activityBoxes.length > 0 && (
+                            hasAnyActivityValue ? (
+                              <div className="flex flex-wrap gap-2 mt-2">
+                                {activityBoxes.map((box) => (
+                                  <div key={box.itemLabel} className="border border-slate-200 rounded-xl p-2.5 flex-1 min-w-[150px]">
+                                    <p className="text-xs font-bold text-slate-700 mb-1.5 truncate">{box.itemLabel}</p>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {box.fields.map((f) => (
+                                        <div key={f.label} className="rounded-lg px-2.5 py-1.5 bg-indigo-50 min-w-[60px]">
+                                          <p className="text-[9px] font-bold text-indigo-400 uppercase tracking-wide">{f.label}</p>
+                                          <p className="text-sm font-extrabold text-indigo-700">{f.value ?? '—'}</p>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="mt-2 border border-dashed border-slate-200 rounded-xl p-2.5 text-xs text-slate-400">
+                                Competition details have not been assigned yet.
+                              </div>
+                            )
+                          )}
+                        </div>
+                        {/* Lets a household with multiple participants check
+                            each one out independently (e.g. kids picked up
+                            at different times) instead of only the
+                            all-at-once action below. A real button (not a
+                            pill) since this is an action, not a status. */}
+                        {!!event.checkoutEnabled && p.checkedInAt && !p.checkedOutAt && (
+                          <button
+                            onClick={() => handleCheckout([p.id])}
+                            disabled={checkingOut}
+                            className="shrink-0 rounded-xl px-4 flex items-center justify-center text-sm font-bold text-white disabled:opacity-50"
+                            style={{ background: 'var(--btn-color)' }}
+                          >
+                            Check Out
+                          </button>
+                        )}
                       </div>
-                      <StatusBadge tone={p.checkedInAt ? 'green' : 'slate'}>{p.checkedInAt ? 'Checked in' : 'Registered'}</StatusBadge>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
                 {activeItemSelections.length > 0 && (
                   <div className="mt-4 pt-4 border-t border-slate-100">
@@ -501,7 +675,7 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Your Items</p>
                       <StatusBadge tone={paymentStatus === 'paid' ? 'green' : 'amber'}>{paymentStatus === 'paid' ? 'Paid' : 'Payment Due'}</StatusBadge>
                     </div>
-                    <div className="grid gap-3">
+                    <div className="grid grid-cols-1 gap-3">
                       {activeItemSelections.map((s, i) => {
                         const { entryTypeLabel, participantDetails, itemFieldAnswers } = describeSelection(s);
                         const anyParticipantFields = participantDetails.some((p) => p.fieldAnswers.length > 0);
@@ -548,16 +722,18 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
               <h2 className="text-base font-bold text-slate-900 mb-1">Event actions</h2>
               <p className="text-xs text-slate-400 mb-4">Based on your registration status</p>
               {(() => {
-                // One consistent accent color for every normal "available"
-                // action — Cancel (danger) and Already Checked In (success)
-                // are the only states that earn their own color, since they
-                // carry real distinct meaning. Disabled is always flat light
-                // grey with muted icon/text, never colored.
-                type Tone = 'accent' | 'danger' | 'success' | 'neutral';
+                // One consistent accent color for every action here — Cancel
+                // is the only one that earns its own (danger) color, since it
+                // carries real distinct meaning. Every action below is only
+                // ever rendered when it's actually clickable — rather than
+                // showing a disabled "Not available" card, the card is
+                // omitted entirely once it's not actionable (checked-in
+                // status etc. is already visible via the hero chip and the
+                // participant list above).
+                type Tone = 'accent' | 'danger' | 'neutral';
                 const GRADIENTS: Record<Tone, string> = {
                   accent: 'linear-gradient(135deg, var(--btn-color), var(--btn-hover))',
                   danger: 'linear-gradient(135deg, #fb7185, #e11d48)',
-                  success: 'linear-gradient(135deg, #34d399, #059669)',
                   neutral: '',
                 };
                 const actionButtonClass = (enabled: boolean) =>
@@ -567,35 +743,35 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                       : 'bg-slate-100 text-slate-400 cursor-not-allowed'
                   }`;
 
-                const registrationButtons: { key: string; onClick?: () => void; icon: React.ReactNode; label: string; subtitle: string; disabled?: boolean; tone: Tone }[] = [];
+                const registrationButtons: { key: string; onClick?: () => void; icon: React.ReactNode; label: string; subtitle: string; tone: Tone }[] = [];
                 if (hasActiveRegistration) {
-                  // Always both, same as Check-in always showing — a
-                  // disabled grey card with "Not available" explains itself,
-                  // rather than silently collapsing into one generic button
-                  // when the admin has turned self-service edit/cancel off.
                   // Once everyone's checked in, editing or cancelling the
                   // registration no longer makes sense — lock both out
                   // regardless of the admin's self-service settings.
-                  const editAllowed = event.selfServiceEditEnabled && !allCheckedIn;
-                  const cancelAllowed = event.selfServiceCancelEnabled && !allCheckedIn;
-                  registrationButtons.push({
-                    key: 'edit',
-                    onClick: editAllowed ? () => router.push(`/events/${eventId}/register`) : undefined,
-                    icon: <HiOutlinePencilSquare className="w-7 h-7 mx-auto mb-2" />,
-                    label: 'Edit',
-                    subtitle: allCheckedIn ? 'Already checked in' : event.selfServiceEditEnabled ? 'Available now' : 'Not available',
-                    disabled: !editAllowed,
-                    tone: 'accent',
-                  });
-                  registrationButtons.push({
-                    key: 'cancel',
-                    onClick: cancelAllowed ? () => router.push(`/events/${eventId}/register?action=cancel`) : undefined,
-                    icon: <HiOutlineXCircle className="w-7 h-7 mx-auto mb-2" />,
-                    label: 'Cancel',
-                    subtitle: allCheckedIn ? 'Already checked in' : event.selfServiceCancelEnabled ? "Can't be undone" : 'Not available',
-                    disabled: !cancelAllowed,
-                    tone: 'danger',
-                  });
+                  if (event.selfServiceEditEnabled && !allCheckedIn) {
+                    registrationButtons.push({
+                      key: 'edit',
+                      // ?action=edit lets ItemsRegisterClient distinguish "managing
+                      // an existing registration" from "a brand-new visitor" once
+                      // registration is closed — Edit/Cancel stay available
+                      // regardless, but a fresh signup must not slip through.
+                      onClick: () => router.push(`/events/${eventId}/register?action=edit`),
+                      icon: <HiOutlinePencilSquare className="w-7 h-7 mx-auto mb-2" />,
+                      label: 'Edit',
+                      subtitle: 'Available now',
+                      tone: 'accent',
+                    });
+                  }
+                  if (event.selfServiceCancelEnabled && !allCheckedIn) {
+                    registrationButtons.push({
+                      key: 'cancel',
+                      onClick: () => router.push(`/events/${eventId}/register?action=cancel`),
+                      icon: <HiOutlineXCircle className="w-7 h-7 mx-auto mb-2" />,
+                      label: 'Cancel',
+                      subtitle: "Can't be undone",
+                      tone: 'danger',
+                    });
+                  }
                 } else if (event.registrationOpen) {
                   registrationButtons.push({
                     key: 'register',
@@ -611,47 +787,62 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
                     icon: <HiOutlineTicket className="w-7 h-7 mx-auto mb-2" />,
                     label: 'Registration Closed',
                     subtitle: 'Not yet available',
-                    disabled: true,
                     tone: 'neutral',
                   });
                 }
-                const totalButtons = registrationButtons.length + 1;
-                const checkinTone: Tone = allCheckedIn ? 'success' : checkinDisabled ? 'neutral' : 'accent';
-                const checkinSubtitle = allCheckedIn ? "You're all set" : !checkinAllowed ? 'Not yet available' : 'Available now';
+                // Check In only while it's actually clickable — not yet
+                // event day, or everyone's already checked in (that status
+                // is visible via the hero chip and participant list instead).
+                const showCheckin = !checkinDisabled;
+                // Check Out only once the admin has turned it on, everyone's
+                // checked in, and at least one person hasn't been checked
+                // out yet — checking out before checking in makes no sense,
+                // and once everyone's out there's nothing left to do here
+                // (per-participant rows above cover checking out one at a
+                // time for households with multiple participants).
+                const showCheckout = !!event.checkoutEnabled && allCheckedIn && !allCheckedOut;
+                const totalButtons = registrationButtons.length + (showCheckin ? 1 : 0) + (showCheckout ? 1 : 0);
+                if (totalButtons === 0) {
+                  return <p className="text-sm text-slate-400 text-center py-4">Nothing to do here right now.</p>;
+                }
                 return (
                   <div className={`grid gap-3 ${totalButtons >= 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
-                    {registrationButtons.map((b) => {
-                      const enabled = !!b.onClick && !b.disabled;
-                      return (
-                        <button
-                          key={b.key}
-                          onClick={b.onClick}
-                          disabled={!enabled}
-                          className={actionButtonClass(enabled)}
-                          style={enabled ? { background: GRADIENTS[b.tone] } : undefined}
-                        >
-                          {b.icon}
-                          <span className="text-base font-bold block">{b.label}</span>
-                          <span className={`text-xs mt-1 block ${enabled ? 'text-white/75' : 'text-slate-400'}`}>{b.subtitle}</span>
-                        </button>
-                      );
-                    })}
-                    <button
-                      onClick={() => router.push(`/events/${eventId}/checkin`)}
-                      disabled={checkinDisabled}
-                      className={actionButtonClass(!checkinDisabled || allCheckedIn)}
-                      style={(!checkinDisabled || allCheckedIn) ? { background: GRADIENTS[checkinTone] } : undefined}
-                    >
-                      {allCheckedIn ? (
-                        <HiOutlineCheckCircle className="w-7 h-7 mx-auto mb-2" />
-                      ) : checkinDisabled ? (
-                        <HiOutlineClock className="w-7 h-7 mx-auto mb-2" />
-                      ) : (
+                    {registrationButtons.map((b) => (
+                      <button
+                        key={b.key}
+                        onClick={b.onClick}
+                        disabled={!b.onClick}
+                        className={actionButtonClass(!!b.onClick)}
+                        style={b.onClick ? { background: GRADIENTS[b.tone] } : undefined}
+                      >
+                        {b.icon}
+                        <span className="text-base font-bold block">{b.label}</span>
+                        <span className={`text-xs mt-1 block ${b.onClick ? 'text-white/75' : 'text-slate-400'}`}>{b.subtitle}</span>
+                      </button>
+                    ))}
+                    {showCheckin && (
+                      <button
+                        onClick={() => router.push(`/events/${eventId}/checkin`)}
+                        className={actionButtonClass(true)}
+                        style={{ background: GRADIENTS.accent }}
+                      >
                         <HiOutlineQrCode className="w-7 h-7 mx-auto mb-2" />
-                      )}
-                      <span className="text-base font-bold block">{checkinLabel}</span>
-                      <span className={`text-xs mt-1 block ${(!checkinDisabled || allCheckedIn) ? 'text-white/75' : 'text-slate-400'}`}>{checkinSubtitle}</span>
-                    </button>
+                        <span className="text-base font-bold block">{checkinLabel}</span>
+                        <span className="text-xs mt-1 block text-white/75">Available now</span>
+                      </button>
+                    )}
+                    {showCheckout && (
+                      <button
+                        onClick={() => handleCheckout()}
+                        disabled={checkingOut}
+                        className={actionButtonClass(true)}
+                        style={{ background: GRADIENTS.accent }}
+                      >
+                        <HiOutlineArrowRightOnRectangle className="w-7 h-7 mx-auto mb-2" />
+                        <span className="text-base font-bold block">{checkingOut ? 'Checking out…' : 'Check Out'}</span>
+                        <span className="text-xs mt-1 block text-white/75">Picking up now</span>
+                      </button>
+                    )}
                   </div>
                 );
               })()}
@@ -675,23 +866,11 @@ export default function ConfirmIdentityClient({ eventId, event, terminology, spo
             )}
           </div>
 
-          <aside className="grid gap-4">
+          <aside className="grid grid-cols-1 gap-4">
             <article className="bg-white border border-slate-200 rounded-2xl p-5">
               <h2 className="text-base font-bold text-slate-900 mb-1">Event day</h2>
               <p className="text-2xl font-extrabold text-slate-900 mt-2">{formatDateShort(event.date)}</p>
               <p className="text-xs text-slate-400 mt-0.5">{parseLocalDate(event.date).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'America/Chicago' })}</p>
-              {hasCapacity && (
-                <div className="mt-4 pt-4 border-t border-slate-100">
-                  <span className="text-xl font-extrabold" style={{ color: 'var(--btn-color)' }}>{event.spotsRemaining}</span>
-                  <span className="text-xs text-slate-400 ml-1.5">spots remaining</span>
-                  <div className="h-1.5 rounded-full bg-slate-100 mt-2 overflow-hidden">
-                    <div
-                      className="h-full rounded-full"
-                      style={{ width: `${Math.min(100, Math.round(((event.capacity! - Math.max(0, event.spotsRemaining ?? 0)) / event.capacity!) * 100))}%`, backgroundColor: 'var(--btn-color)' }}
-                    />
-                  </div>
-                </div>
-              )}
             </article>
 
             {(sponsors.eventSponsors.length > 0 || sponsors.generalSponsors.length > 0) && (

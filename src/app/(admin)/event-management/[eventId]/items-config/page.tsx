@@ -7,11 +7,12 @@ import { useSession } from 'next-auth/react';
 import PageHeader from '@/components/ui/PageHeader';
 import ItemsConfigurator from '@/components/events/ItemsConfigurator';
 import FormFieldConfigurator from '@/components/events/FormFieldConfigurator';
+import ParticipantFieldsConfigurator from '@/components/events/ParticipantFieldsConfigurator';
 import PaymentOptionsSection from '@/components/events/PaymentOptionsSection';
 import DiscountsForm from '@/components/events/DiscountsForm';
-import { parseItemCatalog, serializeItemCatalog, DEFAULT_ITEM_CATALOG, parseFormConfig, DEFAULT_ITEMS_TERMINOLOGY } from '@/lib/event-config';
+import { parseItemCatalog, serializeItemCatalog, DEFAULT_ITEM_CATALOG, parseFormConfig, parseParticipantFields, DEFAULT_ITEMS_TERMINOLOGY } from '@/lib/event-config';
 import { DEFAULT_EVENT_PAYMENT_CONFIG } from '@/lib/event-config';
-import type { ItemCatalog, FormFieldConfig, EventPaymentConfig, ItemsTerminology, ItemConfig } from '@/types';
+import type { ItemCatalog, FormFieldConfig, EventPaymentConfig, ItemsTerminology, ItemConfig, ParticipantFieldConfig } from '@/types';
 import toast from 'react-hot-toast';
 import { HiOutlineArrowLeft, HiOutlineHome, HiOutlineClipboardDocumentList, HiOutlineCheckCircle } from 'react-icons/hi2';
 
@@ -27,6 +28,8 @@ interface EventForm {
   selfServiceEditEnabled: string;
   selfServiceCancelEnabled: string;
   cancelRefundEnabled: string;
+  checkoutEnabled: string;
+  allowWalkInCheckin: string;
 }
 
 // Every items-model event needs exactly one General Attendance item — seeded
@@ -66,6 +69,8 @@ const emptyForm: EventForm = {
   selfServiceEditEnabled: 'false',
   selfServiceCancelEnabled: 'false',
   cancelRefundEnabled: 'false',
+  checkoutEnabled: 'false',
+  allowWalkInCheckin: 'true',
 };
 
 export default function ItemsEventConfigPage() {
@@ -85,6 +90,7 @@ export default function ItemsEventConfigPage() {
   // displayed value from the array on every render.
   const [highlightTagsText, setHighlightTagsText] = useState('');
   const [formConfig, setFormConfig] = useState<FormFieldConfig[]>([]);
+  const [participantFields, setParticipantFields] = useState<ParticipantFieldConfig[]>([]);
   const [paymentConfig, setPaymentConfig] = useState<EventPaymentConfig>({ ...DEFAULT_EVENT_PAYMENT_CONFIG });
   // Event Categories are managed in Settings (also used for email "From"
   // addresses) — sourced here so this event's Category field is a dropdown
@@ -115,6 +121,8 @@ export default function ItemsEventConfigPage() {
           selfServiceEditEnabled: event.selfServiceEditEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
           selfServiceCancelEnabled: event.selfServiceCancelEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
           cancelRefundEnabled: event.cancelRefundEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
+          checkoutEnabled: event.checkoutEnabled?.toLowerCase() === 'true' ? 'true' : 'false',
+          allowWalkInCheckin: event.allowWalkInCheckin?.toLowerCase() === 'false' ? 'false' : 'true',
         });
         const loadedCatalog = parseItemCatalog(event.items || '');
         setCatalog(loadedCatalog.items.length === 0
@@ -122,6 +130,7 @@ export default function ItemsEventConfigPage() {
           : loadedCatalog);
         setHighlightTagsText((loadedCatalog.highlightTags || []).join(', '));
         setFormConfig(parseFormConfig(event.formConfig || ''));
+        setParticipantFields(parseParticipantFields(event.participantFields || ''));
       } else {
         toast.error('Event not found');
       }
@@ -166,6 +175,7 @@ export default function ItemsEventConfigPage() {
           registrationModel: 'items',
           items: serializeItemCatalog(catalog),
           formConfig: formConfig.length > 0 ? JSON.stringify(formConfig) : '',
+          participantFields: participantFields.length > 0 ? JSON.stringify(participantFields) : '',
         }),
       });
       const json = await res.json();
@@ -262,26 +272,34 @@ export default function ItemsEventConfigPage() {
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Max total registrations for this event. Leave 0 for unlimited.</p>
             </div>
           </div>
-          <div className="flex items-center gap-4">
-            <label className="flex items-center gap-2 cursor-pointer">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
               <input type="checkbox" checked={form.registrationOpen === 'true'} onChange={(e) => setForm({ ...form, registrationOpen: e.target.checked ? 'true' : '' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300">Registration Open</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
+              <input type="checkbox" checked={form.allowWalkInCheckin === 'true'} onChange={(e) => setForm({ ...form, allowWalkInCheckin: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
+              <span className="text-sm text-gray-700 dark:text-gray-300" title="If off, staff can't check in someone with no prior registration at all — the check-in page shows a dead end instead of the &quot;Check In as Walk-in&quot; form. Doesn't affect adding a walk-in attendee to an already-found registration.">Allow Walk-in Check-In</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
               <input type="checkbox" checked={form.showOnPortal === 'true'} onChange={(e) => setForm({ ...form, showOnPortal: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300">Show on Portal</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
               <input type="checkbox" checked={form.selfServiceEditEnabled === 'true'} onChange={(e) => setForm({ ...form, selfServiceEditEnabled: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300">Self-Service Edit</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
               <input type="checkbox" checked={form.selfServiceCancelEnabled === 'true'} onChange={(e) => setForm({ ...form, selfServiceCancelEnabled: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300">Can Cancel</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
               <input type="checkbox" checked={form.cancelRefundEnabled === 'true'} onChange={(e) => setForm({ ...form, cancelRefundEnabled: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300">Refund Allowed</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
+              <input type="checkbox" checked={form.checkoutEnabled === 'true'} onChange={(e) => setForm({ ...form, checkoutEnabled: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
+              <span className="text-sm text-gray-700 dark:text-gray-300" title="Shows a Check Out button on the event portal once a registrant has checked in — e.g. for a kids' exam where a parent drops off and must later pick up">Enable Checkout</span>
             </label>
           </div>
           <div>
@@ -475,6 +493,14 @@ export default function ItemsEventConfigPage() {
             </div>
           </div>
           <FormFieldConfigurator fields={formConfig} onChange={setFormConfig} />
+        </div>
+
+        <div className="card p-4 space-y-3">
+          <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">Participant Fields</h2>
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            Operational data staff assigns per attendee after registration — room number, seat assignment, bus number, a result, etc. Each field shows as its own column on the Participants page and can be bulk-edited there. &quot;Visible on Portal&quot; fields also show up on the registrant&apos;s own event portal page.
+          </p>
+          <ParticipantFieldsConfigurator fields={participantFields} onChange={setParticipantFields} />
         </div>
 
         <div className="card p-4 space-y-3">

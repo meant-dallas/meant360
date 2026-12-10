@@ -19,6 +19,7 @@ import FieldError from '@/components/ui/FieldError';
 import OtpInput from '@/components/ui/OtpInput';
 import { validateNameRequired, validatePhone, validateAge } from '@/lib/validation';
 import { calculateItemsPrice, itemLabelWithQuantity, collectGeneralAttendanceWaivedNames, countUnwaivedRosterNames } from '@/lib/pricing';
+import { isRegistrationFullyCheckedIn } from '@/lib/event-config';
 import { describeRefundOutcome, combineRefundOutcomes } from '@/lib/refund-outcome';
 import type { FormFieldConfig, ItemConfig, EntryTypeConfig, EventPaymentConfig, RegistrantType, DiscountRules, ItemsTerminology, MembershipTypeConfig } from '@/types';
 import { HiOutlinePlus, HiOutlineTrash, HiOutlineMinus, HiOutlineCheckCircle, HiOutlineShieldCheck, HiOutlineExclamationTriangle } from 'react-icons/hi2';
@@ -99,7 +100,7 @@ interface ItemsRegisterClientProps {
   membershipTypes: MembershipTypeConfig[];
 }
 
-type Step = 'identify' | 'otp_verify' | 'blocked' | 'already_registered' | 'cancel_confirm' | 'cancelled' | 'items' | 'details' | 'payment' | 'submitting' | 'success';
+type Step = 'identify' | 'otp_verify' | 'blocked' | 'closed' | 'already_registered' | 'cancel_confirm' | 'cancelled' | 'items' | 'details' | 'payment' | 'submitting' | 'success';
 
 interface ExistingRegistration {
   id: string;
@@ -159,6 +160,13 @@ export default function ItemsRegisterClient({
   // into the cancel confirmation.
   const searchParams = useSearchParams();
   const wantsCancelDeepLink = searchParams.get('action') === 'cancel';
+  // Deep link from the event portal's "Edit" action card — distinguishes
+  // "I'm managing an existing registration" from "I'm a brand-new visitor"
+  // once registration has closed (see wantsManageDeepLink below): a plain
+  // new visitor still gets the closed message immediately, without an OTP
+  // round-trip that would just end in the same message.
+  const wantsEditDeepLink = searchParams.get('action') === 'edit';
+  const wantsManageDeepLink = wantsCancelDeepLink || wantsEditDeepLink;
 
   // --- Self-service edit/cancel of an existing registration ---
   const [isModifying, setIsModifying] = useState(false);
@@ -183,7 +191,16 @@ export default function ItemsRegisterClient({
     if (data.existingRegistration && data.existingRegistration.registrationStatus !== 'cancelled') {
       setExistingRegistration(data.existingRegistration);
       if (data.memberName) setContactName(data.memberName);
-      setStep(wantsCancelDeepLink && event.selfServiceCancelEnabled ? 'cancel_confirm' : 'already_registered');
+      const fullyCheckedIn = isRegistrationFullyCheckedIn(data.existingRegistration.participants);
+      setStep(wantsCancelDeepLink && event.selfServiceCancelEnabled && !fullyCheckedIn ? 'cancel_confirm' : 'already_registered');
+      return;
+    }
+    // No existing registration to manage — a guessed/stale Edit or Cancel
+    // deep link must not fall through into starting a brand-new signup on a
+    // closed event (see wantsManageDeepLink above, which only suppresses the
+    // closed message so this identify step could run in the first place).
+    if (!event.registrationOpen) {
+      setStep('closed');
       return;
     }
     if (!data.allowGuests && !data.isMember) {
@@ -466,7 +483,7 @@ export default function ItemsRegisterClient({
         // $0 before there's anything to actually waive.
         quantity = blankRows === participants.length
           ? Math.max(1, participants.length)
-          : countUnwaivedRosterNames(participants.map((p) => p.name), waivedGaNames) + blankRows;
+          : countUnwaivedRosterNames(participants, waivedGaNames, item.chargeAboveAge) + blankRows;
       } else {
         quantity = Math.max(1, quantities[item.id] || 1);
       }
@@ -1273,7 +1290,13 @@ export default function ItemsRegisterClient({
     );
   };
 
-  if (!event.registrationOpen) {
+  // A brand-new visitor gets the closed message immediately, without an OTP
+  // round-trip — but an Edit/Cancel deep link (someone managing an existing
+  // registration) still needs to identify first, since Can Cancel/Edit stay
+  // available regardless of whether registration is open. continuePastIdentity
+  // falls back to the 'closed' step above if that turns out to have no real
+  // existing registration behind it.
+  if (!event.registrationOpen && !wantsManageDeepLink) {
     return (
       <PublicLayout eventName={event.name} logoUrl={event.categoryLogoUrl} bgColor={event.categoryBgColor} maxWidth="lg" variant="ticket">
         <div className="bg-white rounded-xl p-6 border border-slate-200 text-center">
@@ -1380,7 +1403,17 @@ export default function ItemsRegisterClient({
         </div>
       )}
 
+      {step === 'closed' && (
+        <div className="bg-white rounded-xl p-6 border border-slate-200 text-center">
+          <p className="text-sm text-slate-600">Registration for {event.name} is currently closed.</p>
+        </div>
+      )}
+
       {step === 'already_registered' && existingRegistration && (() => {
+        // Mirrors the event-portal's "lock out edit/cancel once everyone's
+        // checked in" rule — also enforced server-side (see
+        // AlreadyCheckedInError) so this is UI convenience, not the only guard.
+        const fullyCheckedIn = isRegistrationFullyCheckedIn(existingRegistration.participants);
         const activeSelections = existingRegistration.itemSelections.filter((s) => s.status !== 'cancelled');
         const regTotal = parseFloat(existingRegistration.totalPrice || '0');
         const isPaid = existingRegistration.paymentStatus === 'paid';
@@ -1434,25 +1467,31 @@ export default function ItemsRegisterClient({
               <ItemsSelectionSummary rows={registeredRows} generalAttendanceRoster={registeredRoster} />
             </div>
             <div className="space-y-2">
-              {event.selfServiceEditEnabled && (
-                <button onClick={handleStartEdit} className="btn-primary w-full">Edit Registration</button>
-              )}
-              {event.selfServiceCancelEnabled && (
-                <button
-                  onClick={() => { setCancelError(''); setStep('cancel_confirm'); }}
-                  className="btn-secondary w-full text-red-600 border-red-200"
-                >
-                  Cancel Registration
-                </button>
-              )}
-              {!event.selfServiceEditEnabled && !event.selfServiceCancelEnabled && (
-                <p className="text-xs text-center text-slate-400">Need to change or cancel your registration? Contact the committee.</p>
-              )}
-              {!event.selfServiceEditEnabled && event.selfServiceCancelEnabled && (
-                <p className="text-xs text-center text-slate-400">Need to change your registration details? Contact the committee.</p>
-              )}
-              {event.selfServiceEditEnabled && !event.selfServiceCancelEnabled && (
-                <p className="text-xs text-center text-slate-400">Need to cancel your registration? Contact the committee.</p>
+              {fullyCheckedIn ? (
+                <p className="text-xs text-center text-slate-400">Everyone on this registration has already checked in — contact the committee if you need to make changes.</p>
+              ) : (
+                <>
+                  {event.selfServiceEditEnabled && (
+                    <button onClick={handleStartEdit} className="btn-primary w-full">Edit Registration</button>
+                  )}
+                  {event.selfServiceCancelEnabled && (
+                    <button
+                      onClick={() => { setCancelError(''); setStep('cancel_confirm'); }}
+                      className="btn-secondary w-full text-red-600 border-red-200"
+                    >
+                      Cancel Registration
+                    </button>
+                  )}
+                  {!event.selfServiceEditEnabled && !event.selfServiceCancelEnabled && (
+                    <p className="text-xs text-center text-slate-400">Need to change or cancel your registration? Contact the committee.</p>
+                  )}
+                  {!event.selfServiceEditEnabled && event.selfServiceCancelEnabled && (
+                    <p className="text-xs text-center text-slate-400">Need to change your registration details? Contact the committee.</p>
+                  )}
+                  {event.selfServiceEditEnabled && !event.selfServiceCancelEnabled && (
+                    <p className="text-xs text-center text-slate-400">Need to cancel your registration? Contact the committee.</p>
+                  )}
+                </>
               )}
             </div>
           </div>

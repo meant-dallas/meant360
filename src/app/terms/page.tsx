@@ -91,7 +91,7 @@ export default function TermsOfServicePage() {
             <h2 className="text-lg font-semibold text-white mb-3">10. Contact Us</h2>
             <p>
               For questions about these Terms, please contact us at{' '}
-              <a href="mailto:info@meantdallas.org" className="text-blue-400 hover:text-blue-300">info@meantdallas.org</a>.
+              <a href="mailto:communications@meant.org" className="text-blue-400 hover:text-blue-300">communications@meant.org</a>.
             </p>
           </section>
         </div>

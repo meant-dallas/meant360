@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/db';
 import { toStringRecord } from './base.repository';
 
-const JSON_FIELDS = ['pricingRules', 'formConfig', 'activities', 'guestPolicy', 'items'];
+const JSON_FIELDS = ['pricingRules', 'formConfig', 'activities', 'guestPolicy', 'items', 'participantFields'];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toRecord(row: any): Record<string, string> {

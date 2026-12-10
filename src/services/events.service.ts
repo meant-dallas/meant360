@@ -18,6 +18,7 @@ import {
   registrationLedgerRepository,
   memberMembershipRepository,
   memberPaymentRepository,
+  activityLogRepository,
 } from '@/repositories';
 import { sendEmail } from './email.service';
 import { deleteEventPaymentConfig } from './settings.service';
@@ -464,6 +465,7 @@ export const eventService = createCrudService({
     items: String(data.items || ''),
     pricingRules: String(data.pricingRules || ''),
     formConfig: String(data.formConfig || ''),
+    participantFields: String(data.participantFields || ''),
     activities: String(data.activities || ''),
     activityPricingMode: String(data.activityPricingMode || ''),
     guestPolicy: String(data.guestPolicy || ''),
@@ -479,6 +481,7 @@ export const eventService = createCrudService({
     selfServiceEditEnabled: String(data.selfServiceEditEnabled || '').toLowerCase() === 'true' ? 'true' : 'false',
     selfServiceCancelEnabled: String(data.selfServiceCancelEnabled || '').toLowerCase() === 'true' ? 'true' : 'false',
     cancelRefundEnabled: String(data.cancelRefundEnabled || '').toLowerCase() === 'true' ? 'true' : 'false',
+    checkoutEnabled: String(data.checkoutEnabled || '').toLowerCase() === 'true' ? 'true' : 'false',
   }),
   onBeforeDelete: async (record) => {
     await deleteEventPaymentConfig(String(record.id));
@@ -827,6 +830,8 @@ export async function getStats(eventId: string) {
   // — see getCombinedEventIncomeTotal.
   const { income: totalIncome, refunds: totalRefunds } = await getCombinedEventIncomeTotal(eventId, event.name);
 
+  const identityConfirmations = await getIdentityConfirmationStats(eventId);
+
   return {
     event,
     totalRegistrations: counts.totalRegistered,
@@ -845,7 +850,29 @@ export async function getStats(eventId: string) {
     totalRefunds,
     netBalance: totalIncome - totalExpenses - totalRefunds,
     ledgerEntries,
+    identityConfirmations,
   };
+}
+
+/**
+ * Google-vs-Email-OTP breakdown of items-model identity confirmations for
+ * this event (see src/app/api/events/[eventId]/items-otp/route.ts's
+ * logIdentityConfirmation) — always { google: 0, emailOtp: 0 } for
+ * legacy-model events, which have no Google option on their OTP flow.
+ */
+async function getIdentityConfirmationStats(eventId: string): Promise<{ google: number; emailOtp: number }> {
+  const rows = await activityLogRepository.findByEntityTypeAndId('IdentityConfirmation', eventId);
+  let google = 0;
+  let emailOtp = 0;
+  for (const row of rows) {
+    let method = '';
+    try {
+      method = row.newValues ? JSON.parse(row.newValues).method : '';
+    } catch { /* malformed row — skip */ }
+    if (method === 'google') google++;
+    else if (method === 'email_otp') emailOtp++;
+  }
+  return { google, emailOtp };
 }
 
 /**

@@ -32,6 +32,13 @@ export const activityLogRepository = {
     return rows.map(toRecord);
   },
 
+  // Scoped query (vs. findAll()'s full-table fetch) for callers that only
+  // need one entity's log, e.g. per-event identity-confirmation counts.
+  async findByEntityTypeAndId(entityType: string, entityId: string): Promise<Record<string, string>[]> {
+    const rows = await prisma.activityLog.findMany({ where: { entityType, entityId } });
+    return rows.map(toRecord);
+  },
+
   async create(data: Record<string, unknown>): Promise<Record<string, string>> {
     const input = fromRecord(data);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
