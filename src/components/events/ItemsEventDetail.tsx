@@ -167,6 +167,10 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
   // registrationModel, unlike its participant-based attendance numbers
   // (which assume the legacy EventParticipant table and don't apply here).
   const [financials, setFinancials] = useState({ totalIncome: 0, totalExpenses: 0, totalRefunds: 0, netBalance: 0 });
+  // Google vs Email OTP breakdown of identity confirmations for this event
+  // (see getIdentityConfirmationStats, events.service.ts) — rendered in the
+  // sidebar below, hidden until there's at least one confirmation to show.
+  const [identityConfirmations, setIdentityConfirmations] = useState({ google: 0, emailOtp: 0 });
   const [unmatchedPaymentsCount, setUnmatchedPaymentsCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -228,6 +232,10 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
           totalExpenses: statsJson.data.totalExpenses || 0,
           totalRefunds: statsJson.data.totalRefunds || 0,
           netBalance: statsJson.data.netBalance || 0,
+        });
+        setIdentityConfirmations({
+          google: statsJson.data.identityConfirmations?.google || 0,
+          emailOtp: statsJson.data.identityConfirmations?.emailOtp || 0,
         });
       }
       const regsJson = await regsRes.json();
@@ -1440,6 +1448,35 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
               </div>
             </dl>
           </div>
+
+          {(identityConfirmations.google + identityConfirmations.emailOtp) > 0 && (() => {
+            const total = identityConfirmations.google + identityConfirmations.emailOtp;
+            const googlePct = Math.round((identityConfirmations.google / total) * 100);
+            return (
+              <div className="card p-4">
+                <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1">Identity Confirmations</h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">How registrants/check-ins confirmed their identity</p>
+                <div className="flex h-2 rounded-full overflow-hidden bg-gray-100 dark:bg-gray-700 mb-3">
+                  <div className="bg-blue-500" style={{ width: `${googlePct}%` }} />
+                  <div className="bg-amber-400" style={{ width: `${100 - googlePct}%` }} />
+                </div>
+                <dl className="space-y-2 text-sm">
+                  <div className="flex items-center justify-between">
+                    <dt className="flex items-center gap-1.5 text-gray-600 dark:text-gray-300">
+                      <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> Google Sign-in
+                    </dt>
+                    <dd className="font-medium text-gray-900 dark:text-gray-100">{identityConfirmations.google}</dd>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <dt className="flex items-center gap-1.5 text-gray-600 dark:text-gray-300">
+                      <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" /> Email Code
+                    </dt>
+                    <dd className="font-medium text-gray-900 dark:text-gray-100">{identityConfirmations.emailOtp}</dd>
+                  </div>
+                </dl>
+              </div>
+            );
+          })()}
         </div>
       </div>
 

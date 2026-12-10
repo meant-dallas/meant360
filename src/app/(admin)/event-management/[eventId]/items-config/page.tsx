@@ -272,32 +272,32 @@ export default function ItemsEventConfigPage() {
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Max total registrations for this event. Leave 0 for unlimited.</p>
             </div>
           </div>
-          <div className="flex items-center gap-4">
-            <label className="flex items-center gap-2 cursor-pointer">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
               <input type="checkbox" checked={form.registrationOpen === 'true'} onChange={(e) => setForm({ ...form, registrationOpen: e.target.checked ? 'true' : '' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300">Registration Open</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
               <input type="checkbox" checked={form.allowWalkInCheckin === 'true'} onChange={(e) => setForm({ ...form, allowWalkInCheckin: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300" title="If off, staff can't check in someone with no prior registration at all — the check-in page shows a dead end instead of the &quot;Check In as Walk-in&quot; form. Doesn't affect adding a walk-in attendee to an already-found registration.">Allow Walk-in Check-In</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
               <input type="checkbox" checked={form.showOnPortal === 'true'} onChange={(e) => setForm({ ...form, showOnPortal: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300">Show on Portal</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
               <input type="checkbox" checked={form.selfServiceEditEnabled === 'true'} onChange={(e) => setForm({ ...form, selfServiceEditEnabled: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300">Self-Service Edit</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
               <input type="checkbox" checked={form.selfServiceCancelEnabled === 'true'} onChange={(e) => setForm({ ...form, selfServiceCancelEnabled: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300">Can Cancel</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
               <input type="checkbox" checked={form.cancelRefundEnabled === 'true'} onChange={(e) => setForm({ ...form, cancelRefundEnabled: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300">Refund Allowed</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex items-center gap-2 cursor-pointer whitespace-nowrap">
               <input type="checkbox" checked={form.checkoutEnabled === 'true'} onChange={(e) => setForm({ ...form, checkoutEnabled: e.target.checked ? 'true' : 'false' })} className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
               <span className="text-sm text-gray-700 dark:text-gray-300" title="Shows a Check Out button on the event portal once a registrant has checked in — e.g. for a kids' exam where a parent drops off and must later pick up">Enable Checkout</span>
             </label>

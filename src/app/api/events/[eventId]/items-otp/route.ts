@@ -6,6 +6,7 @@ import { setGuestSessionCookie, getGuestSessionEmail, clearGuestSessionCookie } 
 import { lookupItemsRegistrant } from '@/services/event-items.service';
 import { NotFoundError } from '@/services/crud.service';
 import { sendItemsOtpCode } from '@/lib/items-otp';
+import { logActivity } from '@/lib/audit-log';
 
 const MAX_VERIFY_ATTEMPTS = 5;
 
@@ -75,18 +76,42 @@ function handleClear() {
 
 async function handleSessionResume(request: NextRequest, eventId: string) {
   const { email: sessionEmail, authenticated } = await getSessionRole();
-  const email = (authenticated && sessionEmail) || getGuestSessionEmail(request, eventId);
+  // Captured before this request's own setGuestSessionCookie call below, so
+  // it reflects whether this browser already had a confirmed identity for
+  // this event — used to log a Google sign-in only once per ~2hr guest-
+  // session window instead of on every page load/resume (see
+  // logIdentityConfirmation).
+  const existingGuestEmail = getGuestSessionEmail(request, eventId);
+  const email = (authenticated && sessionEmail) || existingGuestEmail;
   if (!email) return errorResponse('No active session', 401);
 
   try {
     const profile = await lookupItemsRegistrant(eventId, email);
     const response = jsonResponse({ ...profile, email });
     setGuestSessionCookie(response, email, eventId);
+    if (authenticated && sessionEmail && !existingGuestEmail) {
+      logIdentityConfirmation(eventId, email, 'google');
+    }
     return response;
   } catch (error) {
     if (error instanceof NotFoundError) return errorResponse(error.message, 404);
     throw error;
   }
+}
+
+// One entry per method, per (event, email) confirmation — not every page
+// load — so counts on the event dashboard reflect distinct sign-ins rather
+// than every resume/refresh. See getIdentityConfirmationStats (events.service.ts).
+function logIdentityConfirmation(eventId: string, email: string, method: 'google' | 'email_otp') {
+  logActivity({
+    userEmail: email,
+    action: 'create',
+    entityType: 'IdentityConfirmation',
+    entityId: eventId,
+    entityLabel: email,
+    description: `Confirmed identity via ${method === 'google' ? 'Google sign-in' : 'Email code'}`,
+    newRecord: { method },
+  });
 }
 
 async function handleVerify(email: unknown, code: unknown, eventId: string) {
@@ -117,6 +142,7 @@ async function handleVerify(email: unknown, code: unknown, eventId: string) {
     const profile = await lookupItemsRegistrant(eventId, normalizedEmail);
     const response = jsonResponse(profile);
     setGuestSessionCookie(response, normalizedEmail, eventId);
+    logIdentityConfirmation(eventId, normalizedEmail, 'email_otp');
     return response;
   } catch (error) {
     if (error instanceof NotFoundError) return errorResponse(error.message, 404);

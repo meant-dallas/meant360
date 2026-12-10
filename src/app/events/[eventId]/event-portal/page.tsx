@@ -14,9 +14,13 @@ interface PageProps {
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  // Deliberately avoids getItemsEventPublicDetail — that does per-item
+  // capacity queries plus settingRepository.getAll()/eventRepository.findAll(),
+  // and running it a second time (on top of the page body's call) was
+  // doubling the Confirm Identity navigation's DB round trips.
   try {
-    const itemsDetail = await getItemsEventPublicDetail(params.eventId);
-    return { title: `${itemsDetail.event.name} - Event Portal | MEANT` };
+    const bare = await eventRepository.findById(params.eventId);
+    return { title: bare ? `${bare.name} - Event Portal | MEANT` : 'Event Portal | MEANT' };
   } catch {
     return { title: 'Event Portal | MEANT' };
   }
