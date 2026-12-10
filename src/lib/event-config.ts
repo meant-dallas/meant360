@@ -396,3 +396,14 @@ export function resolveRegistrationFeatures(event: {
     allowWalkInCheckin: event.allowWalkInCheckin !== 'false',
   };
 }
+
+// "Everyone's here" — once every participant on a registration has checked
+// in, editing or cancelling it no longer makes sense (there's nothing left
+// to adjust before arrival, and cancelling would refund someone already at
+// the event). Shared by the self-service register/portal UI and the
+// updateItemsRegistration/cancelItemsRegistrationWithRefund server guards so
+// the two can't drift — a registration with zero participants is never
+// considered "fully checked in".
+export function isRegistrationFullyCheckedIn(participants: { checkedInAt?: string | null }[]): boolean {
+  return participants.length > 0 && participants.every((p) => !!p.checkedInAt);
+}
