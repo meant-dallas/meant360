@@ -1584,89 +1584,109 @@ export default function ItemsEventDetail({ eventId }: { eventId: string }) {
               <div>
                 {(() => {
                   const pending = detailItem.participants.filter((p) => !p.checkedInAt);
-                  const canCheckin = detailItem.registrationStatus !== 'cancelled' && pending.length > 0;
+                  // Mirrors checkinItemsParticipants' own hard-stop (event-items.service.ts)
+                  // so staff see the block *before* clicking Check In instead of after —
+                  // the backend still enforces this regardless of what this button shows.
+                  const outstandingBalance = detailItem.paymentStatus === 'paid' ? 0 : parseAmount(detailItem.totalPrice);
+                  const paymentBlocked = outstandingBalance > 0;
+                  const canCheckin = detailItem.registrationStatus !== 'cancelled' && pending.length > 0 && !paymentBlocked;
                   const allPendingSelected = canCheckin && pending.every((p) => selectedForCheckin.has(p.id));
                   return (
-                    <div className="flex items-center justify-between mb-1.5">
-                      <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">Attendees</h4>
-                      {canCheckin && (
-                        <button
-                          onClick={() => setSelectedForCheckin(allPendingSelected ? new Set() : new Set(pending.map((p) => p.id)))}
-                          className="text-xs text-primary-600 hover:text-primary-700"
-                        >
-                          {allPendingSelected ? 'Deselect all' : 'Select all'}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })()}
-                {detailItem.participants.length === 0 ? (
-                  <p className="text-xs text-gray-500 dark:text-gray-400">No named attendees recorded.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {detailItem.participants.map((p) => (
-                      <div key={p.id} className="text-sm">
-                        <div className="flex items-center gap-2">
-                          {!p.checkedInAt && detailItem.registrationStatus !== 'cancelled' && (
-                            <input
-                              type="checkbox"
-                              checked={selectedForCheckin.has(p.id)}
-                              onChange={() => toggleSelectedForCheckin(p.id)}
-                              className="w-3.5 h-3.5"
-                            />
-                          )}
-                          <span className="flex-1 text-gray-700 dark:text-gray-300">{p.name}{p.age ? ` (${p.age})` : ''}</span>
-                          {p.checkedInAt && (
-                            <span className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1"><HiOutlineCheckCircle className="w-3.5 h-3.5" /> Checked in</span>
-                          )}
-                          {p.checkedOutAt && (
-                            <span className="text-xs text-blue-600 dark:text-blue-400 flex items-center gap-1"><HiOutlineCheckCircle className="w-3.5 h-3.5" /> Checked out</span>
-                          )}
-                        </div>
-                        {editingFieldsId === p.id ? (
-                          <div className="mt-1 space-y-1.5 border border-gray-200 dark:border-gray-700 rounded-lg p-2">
-                            {participantFieldDefs.map((def) => (
-                              <div key={def.key} className="flex items-center gap-2">
-                                <label className="text-xs text-gray-500 dark:text-gray-400 w-28 shrink-0 truncate" title={def.label}>{def.label}</label>
-                                <input
-                                  type="text"
-                                  value={fieldsDraft[def.key] || ''}
-                                  onChange={(e) => setFieldsDraft({ ...fieldsDraft, [def.key]: e.target.value })}
-                                  className="flex-1 text-xs rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-2 py-1"
-                                />
-                              </div>
-                            ))}
-                            <div className="flex gap-2 pt-0.5">
-                              <button onClick={() => saveFields(detailItem.id, p.id)} disabled={busy === p.id} className="text-xs text-primary-600 hover:text-primary-700 font-medium">Save</button>
-                              <button onClick={() => setEditingFieldsId(null)} className="text-xs text-gray-400 hover:text-gray-600">Cancel</button>
-                            </div>
-                          </div>
-                        ) : (
-                          participantFieldDefs.length > 0 && (
-                            <div className="mt-0.5 flex items-center gap-2">
-                              {formatAssignedFields(p.assignedFields, participantFieldDefs) && (
-                                <span className="text-xs text-gray-400 dark:text-gray-500">{formatAssignedFields(p.assignedFields, participantFieldDefs)}</span>
-                              )}
-                              <button onClick={() => startEditFields(p)} className="text-xs text-gray-400 hover:text-primary-600">
-                                {formatAssignedFields(p.assignedFields, participantFieldDefs) ? 'Edit' : 'Assign fields'}
-                              </button>
-                            </div>
-                          )
+                    <>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">Attendees</h4>
+                        {canCheckin && (
+                          <button
+                            onClick={() => setSelectedForCheckin(allPendingSelected ? new Set() : new Set(pending.map((p) => p.id)))}
+                            className="text-xs text-primary-600 hover:text-primary-700"
+                          >
+                            {allPendingSelected ? 'Deselect all' : 'Select all'}
+                          </button>
                         )}
                       </div>
-                    ))}
-                  </div>
-                )}
-                {detailItem.participants.some((p) => !p.checkedInAt) && detailItem.registrationStatus !== 'cancelled' && (
-                  <button
-                    onClick={() => handleBatchCheckin(detailItem.id)}
-                    disabled={busy === `checkin-${detailItem.id}` || selectedForCheckin.size === 0}
-                    className="mt-2 w-full px-3 py-1.5 rounded-lg bg-primary-600 text-white hover:bg-primary-700 text-xs font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5"
-                  >
-                    {busy === `checkin-${detailItem.id}` && <span className="w-3 h-3 border-2 border-white/40 border-t-white rounded-full animate-spin" />}
-                    {busy === `checkin-${detailItem.id}` ? 'Checking in…' : `Check In Selected (${selectedForCheckin.size})`}
-                  </button>
-                )}
+                      {detailItem.registrationStatus !== 'cancelled' && pending.length > 0 && paymentBlocked && (
+                        <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-2.5 py-1.5">
+                          <span className="text-xs text-amber-800 dark:text-amber-300">
+                            {formatCurrency(outstandingBalance)} owed — check-in is blocked until this is marked Paid.
+                          </span>
+                          <button
+                            onClick={() => openStatusPaymentEdit(detailItem)}
+                            className="text-xs font-semibold text-amber-800 dark:text-amber-300 hover:underline shrink-0"
+                          >
+                            Edit Payment
+                          </button>
+                        </div>
+                      )}
+                      {detailItem.participants.length === 0 ? (
+                        <p className="text-xs text-gray-500 dark:text-gray-400">No named attendees recorded.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {detailItem.participants.map((p) => (
+                            <div key={p.id} className="text-sm">
+                              <div className="flex items-center gap-2">
+                                {!p.checkedInAt && canCheckin && (
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedForCheckin.has(p.id)}
+                                    onChange={() => toggleSelectedForCheckin(p.id)}
+                                    className="w-3.5 h-3.5"
+                                  />
+                                )}
+                                <span className="flex-1 text-gray-700 dark:text-gray-300">{p.name}{p.age ? ` (${p.age})` : ''}</span>
+                                {p.checkedInAt && (
+                                  <span className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1"><HiOutlineCheckCircle className="w-3.5 h-3.5" /> Checked in</span>
+                                )}
+                                {p.checkedOutAt && (
+                                  <span className="text-xs text-blue-600 dark:text-blue-400 flex items-center gap-1"><HiOutlineCheckCircle className="w-3.5 h-3.5" /> Checked out</span>
+                                )}
+                              </div>
+                              {editingFieldsId === p.id ? (
+                                <div className="mt-1 space-y-1.5 border border-gray-200 dark:border-gray-700 rounded-lg p-2">
+                                  {participantFieldDefs.map((def) => (
+                                    <div key={def.key} className="flex items-center gap-2">
+                                      <label className="text-xs text-gray-500 dark:text-gray-400 w-28 shrink-0 truncate" title={def.label}>{def.label}</label>
+                                      <input
+                                        type="text"
+                                        value={fieldsDraft[def.key] || ''}
+                                        onChange={(e) => setFieldsDraft({ ...fieldsDraft, [def.key]: e.target.value })}
+                                        className="flex-1 text-xs rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-2 py-1"
+                                      />
+                                    </div>
+                                  ))}
+                                  <div className="flex gap-2 pt-0.5">
+                                    <button onClick={() => saveFields(detailItem.id, p.id)} disabled={busy === p.id} className="text-xs text-primary-600 hover:text-primary-700 font-medium">Save</button>
+                                    <button onClick={() => setEditingFieldsId(null)} className="text-xs text-gray-400 hover:text-gray-600">Cancel</button>
+                                  </div>
+                                </div>
+                              ) : (
+                                participantFieldDefs.length > 0 && (
+                                  <div className="mt-0.5 flex items-center gap-2">
+                                    {formatAssignedFields(p.assignedFields, participantFieldDefs) && (
+                                      <span className="text-xs text-gray-400 dark:text-gray-500">{formatAssignedFields(p.assignedFields, participantFieldDefs)}</span>
+                                    )}
+                                    <button onClick={() => startEditFields(p)} className="text-xs text-gray-400 hover:text-primary-600">
+                                      {formatAssignedFields(p.assignedFields, participantFieldDefs) ? 'Edit' : 'Assign fields'}
+                                    </button>
+                                  </div>
+                                )
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {pending.length > 0 && detailItem.registrationStatus !== 'cancelled' && (
+                        <button
+                          onClick={() => handleBatchCheckin(detailItem.id)}
+                          disabled={!canCheckin || busy === `checkin-${detailItem.id}` || selectedForCheckin.size === 0}
+                          className="mt-2 w-full px-3 py-1.5 rounded-lg bg-primary-600 text-white hover:bg-primary-700 text-xs font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5"
+                        >
+                          {busy === `checkin-${detailItem.id}` && <span className="w-3 h-3 border-2 border-white/40 border-t-white rounded-full animate-spin" />}
+                          {busy === `checkin-${detailItem.id}` ? 'Checking in…' : `Check In Selected (${selectedForCheckin.size})`}
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
 
               <div>

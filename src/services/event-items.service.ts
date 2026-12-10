@@ -4,7 +4,7 @@ import * as Sentry from '@sentry/nextjs';
 import { parseAmount } from '@/lib/utils';
 import { isMemberActive } from '@/lib/member-status';
 import { logActivity } from '@/lib/audit-log';
-import { parseItemCatalog, parseFormConfig, parseParticipantFields, resolveRegistrationFeatures, registrantTypeLabel, getItemsTerminology, isAllowedGuestEmail } from '@/lib/event-config';
+import { parseItemCatalog, parseFormConfig, parseParticipantFields, resolveRegistrationFeatures, registrantTypeLabel, getItemsTerminology, isAllowedGuestEmail, isRegistrationFullyCheckedIn } from '@/lib/event-config';
 import { calculateItemsPrice, itemLabelWithQuantity, collectGeneralAttendanceWaivedNames, countUnwaivedRosterNames, type ItemPriceInput } from '@/lib/pricing';
 import { buildItemsRegistrationEmail, buildItemsRegistrationAdminAlertEmail, buildItemsCheckinFieldsEmail, type ItemsEmailLineItem, type ItemsEmailPriceBreakdown } from '@/lib/items-registration-emails';
 import { formatCustomMessage } from '@/lib/email-templates';
@@ -98,6 +98,18 @@ export class SelfServiceCancelDisabledError extends Error {
   constructor() {
     super('Self-service cancellation is not enabled for this event.');
     this.name = 'SelfServiceCancelDisabledError';
+  }
+}
+
+// Mirrors the portal/register UI's "lock out edit/cancel once everyone's
+// checked in" rule (see isRegistrationFullyCheckedIn) — enforced here too so
+// a stale/bookmarked edit or cancel link can't bypass what the button
+// visibility alone was only pretending to guarantee. Never thrown for
+// isAdminOrCommittee callers; staff can always correct a registration.
+export class AlreadyCheckedInError extends Error {
+  constructor() {
+    super('This registration is fully checked in and can no longer be edited or cancelled. Please contact the committee.');
+    this.name = 'AlreadyCheckedInError';
   }
 }
 
@@ -1171,6 +1183,13 @@ export async function updateItemsRegistration(
     throw new SelfServiceEditDisabledError();
   }
 
+  if (!opts.isAdminOrCommittee) {
+    const existingParticipants = await eventRegistrationParticipantRepository.findByRegistrationId(registrationId);
+    if (isRegistrationFullyCheckedIn(existingParticipants)) {
+      throw new AlreadyCheckedInError();
+    }
+  }
+
   const catalog = parseItemCatalog(event.items);
   const itemsById = new Map(catalog.items.map((it) => [it.id, it]));
   // The registration's memberId was already verified (against contactEmail)
@@ -2219,6 +2238,13 @@ export async function cancelItemsRegistrationWithRefund(registrationId: string, 
   const event = await eventRepository.findById(registration.eventId);
   if (!opts.isAdminOrCommittee && !resolveRegistrationFeatures(event || {}).selfServiceCancelEnabled) {
     throw new SelfServiceCancelDisabledError();
+  }
+
+  if (!opts.isAdminOrCommittee) {
+    const existingParticipants = await eventRegistrationParticipantRepository.findByRegistrationId(registrationId);
+    if (isRegistrationFullyCheckedIn(existingParticipants)) {
+      throw new AlreadyCheckedInError();
+    }
   }
 
   const activeSelections = (await eventRegistrationItemSelectionRepository.findByRegistrationId(registrationId))

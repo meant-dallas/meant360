@@ -19,6 +19,7 @@ import FieldError from '@/components/ui/FieldError';
 import OtpInput from '@/components/ui/OtpInput';
 import { validateNameRequired, validatePhone, validateAge } from '@/lib/validation';
 import { calculateItemsPrice, itemLabelWithQuantity, collectGeneralAttendanceWaivedNames, countUnwaivedRosterNames } from '@/lib/pricing';
+import { isRegistrationFullyCheckedIn } from '@/lib/event-config';
 import { describeRefundOutcome, combineRefundOutcomes } from '@/lib/refund-outcome';
 import type { FormFieldConfig, ItemConfig, EntryTypeConfig, EventPaymentConfig, RegistrantType, DiscountRules, ItemsTerminology, MembershipTypeConfig } from '@/types';
 import { HiOutlinePlus, HiOutlineTrash, HiOutlineMinus, HiOutlineCheckCircle, HiOutlineShieldCheck, HiOutlineExclamationTriangle } from 'react-icons/hi2';
@@ -190,7 +191,8 @@ export default function ItemsRegisterClient({
     if (data.existingRegistration && data.existingRegistration.registrationStatus !== 'cancelled') {
       setExistingRegistration(data.existingRegistration);
       if (data.memberName) setContactName(data.memberName);
-      setStep(wantsCancelDeepLink && event.selfServiceCancelEnabled ? 'cancel_confirm' : 'already_registered');
+      const fullyCheckedIn = isRegistrationFullyCheckedIn(data.existingRegistration.participants);
+      setStep(wantsCancelDeepLink && event.selfServiceCancelEnabled && !fullyCheckedIn ? 'cancel_confirm' : 'already_registered');
       return;
     }
     // No existing registration to manage — a guessed/stale Edit or Cancel
@@ -1408,6 +1410,10 @@ export default function ItemsRegisterClient({
       )}
 
       {step === 'already_registered' && existingRegistration && (() => {
+        // Mirrors the event-portal's "lock out edit/cancel once everyone's
+        // checked in" rule — also enforced server-side (see
+        // AlreadyCheckedInError) so this is UI convenience, not the only guard.
+        const fullyCheckedIn = isRegistrationFullyCheckedIn(existingRegistration.participants);
         const activeSelections = existingRegistration.itemSelections.filter((s) => s.status !== 'cancelled');
         const regTotal = parseFloat(existingRegistration.totalPrice || '0');
         const isPaid = existingRegistration.paymentStatus === 'paid';
@@ -1461,25 +1467,31 @@ export default function ItemsRegisterClient({
               <ItemsSelectionSummary rows={registeredRows} generalAttendanceRoster={registeredRoster} />
             </div>
             <div className="space-y-2">
-              {event.selfServiceEditEnabled && (
-                <button onClick={handleStartEdit} className="btn-primary w-full">Edit Registration</button>
-              )}
-              {event.selfServiceCancelEnabled && (
-                <button
-                  onClick={() => { setCancelError(''); setStep('cancel_confirm'); }}
-                  className="btn-secondary w-full text-red-600 border-red-200"
-                >
-                  Cancel Registration
-                </button>
-              )}
-              {!event.selfServiceEditEnabled && !event.selfServiceCancelEnabled && (
-                <p className="text-xs text-center text-slate-400">Need to change or cancel your registration? Contact the committee.</p>
-              )}
-              {!event.selfServiceEditEnabled && event.selfServiceCancelEnabled && (
-                <p className="text-xs text-center text-slate-400">Need to change your registration details? Contact the committee.</p>
-              )}
-              {event.selfServiceEditEnabled && !event.selfServiceCancelEnabled && (
-                <p className="text-xs text-center text-slate-400">Need to cancel your registration? Contact the committee.</p>
+              {fullyCheckedIn ? (
+                <p className="text-xs text-center text-slate-400">Everyone on this registration has already checked in — contact the committee if you need to make changes.</p>
+              ) : (
+                <>
+                  {event.selfServiceEditEnabled && (
+                    <button onClick={handleStartEdit} className="btn-primary w-full">Edit Registration</button>
+                  )}
+                  {event.selfServiceCancelEnabled && (
+                    <button
+                      onClick={() => { setCancelError(''); setStep('cancel_confirm'); }}
+                      className="btn-secondary w-full text-red-600 border-red-200"
+                    >
+                      Cancel Registration
+                    </button>
+                  )}
+                  {!event.selfServiceEditEnabled && !event.selfServiceCancelEnabled && (
+                    <p className="text-xs text-center text-slate-400">Need to change or cancel your registration? Contact the committee.</p>
+                  )}
+                  {!event.selfServiceEditEnabled && event.selfServiceCancelEnabled && (
+                    <p className="text-xs text-center text-slate-400">Need to change your registration details? Contact the committee.</p>
+                  )}
+                  {event.selfServiceEditEnabled && !event.selfServiceCancelEnabled && (
+                    <p className="text-xs text-center text-slate-400">Need to cancel your registration? Contact the committee.</p>
+                  )}
+                </>
               )}
             </div>
           </div>
