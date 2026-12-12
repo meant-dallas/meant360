@@ -224,7 +224,7 @@ export default function ItemsEventHomeClient({ event, socialLinks, sponsors }: I
             {hasUpcoming && (
               <article className="bg-white border border-slate-200 rounded-2xl p-5">
                 <h2 className="text-base font-bold text-slate-900 mb-3">More from MEANT</h2>
-                <div className="grid gap-2.5">
+                <div className="grid grid-cols-1 gap-2.5">
                   {event.upcomingEvents.map((ue, i) => {
                     const daysAway = Math.round((parseLocalDate(ue.date).getTime() - Date.now()) / 86400000);
                     const daysLabel = daysAway <= 0 ? 'Today' : daysAway === 1 ? 'Tomorrow' : `In ${daysAway}d`;
