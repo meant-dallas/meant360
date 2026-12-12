@@ -66,7 +66,7 @@ export function SponsorGroupList({ sponsors }: { sponsors: PublicSponsor[] }) {
         return (
           <div key={tier || 'untiered'}>
             {tier && <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mb-2">{tier}</p>}
-            <div className={size === 'lg' ? 'space-y-2' : size === 'md' ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-4 gap-2'}>
+            <div className={size === 'lg' ? 'space-y-2' : size === 'md' ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-2 sm:grid-cols-4 gap-2'}>
               {group.map((s) => <SponsorTierTile key={s.id} sponsor={s} size={size} />)}
             </div>
           </div>
