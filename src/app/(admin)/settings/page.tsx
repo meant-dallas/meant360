@@ -54,6 +54,14 @@ export default function SettingsPage() {
   });
   const [syncEndDate, setSyncEndDate] = useState(new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }));
   const [showSyncModal, setShowSyncModal] = useState(false);
+  const [showRolloverModal, setShowRolloverModal] = useState(false);
+  const [rolloverPreview, setRolloverPreview] = useState<{
+    year: number;
+    alreadyRan: { year: number; ranAt: string; ranBy: string; count: number } | null;
+    eligible: { id: string; name: string; email: string; status: string; membershipType: string }[];
+  } | null>(null);
+  const [rolloverLoading, setRolloverLoading] = useState(false);
+  const [rolloverRunning, setRolloverRunning] = useState(false);
 
   // Social media links state
   const [socialLinks, setSocialLinks] = useState({
@@ -358,6 +366,48 @@ export default function SettingsPage() {
     }
   };
 
+  const handlePreviewRollover = async () => {
+    setRolloverLoading(true);
+    try {
+      const res = await fetch(`/api/members/rollover?year=${selectedYear}`);
+      const json = await res.json();
+      if (json.success) {
+        setRolloverPreview(json.data);
+        setShowRolloverModal(true);
+      } else {
+        toast.error(json.error || 'Failed to preview rollover');
+      }
+    } catch {
+      toast.error('Failed to preview rollover');
+    } finally {
+      setRolloverLoading(false);
+    }
+  };
+
+  const handleConfirmRollover = async () => {
+    setRolloverRunning(true);
+    try {
+      const res = await fetch('/api/members/rollover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ year: selectedYear }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        toast.success(`Rollover complete: ${json.data.count} member(s) moved to Not Renewed`);
+        const refreshed = await fetch(`/api/members/rollover?year=${selectedYear}`);
+        const refreshedJson = await refreshed.json();
+        if (refreshedJson.success) setRolloverPreview(refreshedJson.data);
+      } else {
+        toast.error(json.error || 'Rollover failed');
+      }
+    } catch {
+      toast.error('Rollover failed');
+    } finally {
+      setRolloverRunning(false);
+    }
+  };
+
   const role = (session?.user as Record<string, unknown>)?.role as string;
   const isAdmin = role === 'admin';
 
@@ -422,6 +472,30 @@ export default function SettingsPage() {
             )}
           </div>
         </div>
+
+        {/* Membership Rollover */}
+        {isAdmin && (
+          <div className="card p-6">
+            <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-4 flex items-center gap-2">
+              <HiOutlineUserGroup className="w-5 h-5" /> Membership Rollover
+            </h3>
+            <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+              Mark members who haven&apos;t renewed for {selectedYear} as &quot;Not Renewed&quot; (picks up the year selected above). Life members and anyone who already renewed for {selectedYear} are skipped automatically. Safe to re-run.
+            </p>
+            <button onClick={handlePreviewRollover} disabled={rolloverLoading} className="btn-primary flex items-center gap-2">
+              {rolloverLoading ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  Loading...
+                </>
+              ) : (
+                <>
+                  <HiOutlineUserGroup className="w-4 h-4" /> Preview Rollover ({selectedYear})
+                </>
+              )}
+            </button>
+          </div>
+        )}
 
           {/* Membership Settings */}
           <div className="card p-6">
@@ -969,6 +1043,58 @@ export default function SettingsPage() {
                   )}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Membership Rollover Modal */}
+      {showRolloverModal && rolloverPreview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => !rolloverRunning && setShowRolloverModal(false)}>
+          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl max-w-lg w-full mx-4 p-6" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-gray-100">Membership Rollover — {rolloverPreview.year}</h2>
+            {rolloverPreview.alreadyRan && (
+              <div className="mb-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-xs text-amber-700 dark:text-amber-400">
+                Already completed for {rolloverPreview.year} on {new Date(rolloverPreview.alreadyRan.ranAt).toLocaleString()} by {rolloverPreview.alreadyRan.ranBy} — {rolloverPreview.alreadyRan.count} member(s).
+              </div>
+            )}
+            <p className="text-sm text-gray-600 dark:text-gray-400 mb-3">
+              {rolloverPreview.eligible.length} member(s) will be marked &quot;Not Renewed&quot; (life members and members who already renewed for {rolloverPreview.year} are excluded):
+            </p>
+            <div className="max-h-64 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-lg mb-4">
+              {rolloverPreview.eligible.length === 0 ? (
+                <div className="p-4 text-sm text-gray-400 text-center">Nothing to do — everyone is current or already marked.</div>
+              ) : (
+                <table className="w-full text-xs">
+                  <thead className="bg-gray-50 dark:bg-gray-900/50">
+                    <tr>
+                      <th className="p-2 text-left">Name</th>
+                      <th className="p-2 text-left">Email</th>
+                      <th className="p-2 text-left">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rolloverPreview.eligible.map((m) => (
+                      <tr key={m.id} className="border-t border-gray-100 dark:border-gray-800">
+                        <td className="p-2">{m.name}</td>
+                        <td className="p-2">{m.email}</td>
+                        <td className="p-2">{m.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            <div className="flex justify-end gap-3">
+              <button onClick={() => setShowRolloverModal(false)} disabled={rolloverRunning} className="btn-secondary">Cancel</button>
+              <button onClick={handleConfirmRollover} disabled={rolloverRunning || rolloverPreview.eligible.length === 0} className="btn-primary flex items-center gap-2">
+                {rolloverRunning ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    Running...
+                  </>
+                ) : 'Confirm Rollover'}
+              </button>
             </div>
           </div>
         </div>
