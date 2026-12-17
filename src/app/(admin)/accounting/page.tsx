@@ -7,6 +7,7 @@ import PageHeader from '@/components/ui/PageHeader';
 import StatCard from '@/components/ui/StatCard';
 import FinanceCategoryBreakdown from '@/components/accounting/FinanceCategoryBreakdown';
 import EventFinanceBrowser from '@/components/accounting/EventFinanceBrowser';
+import AccountBalances from '@/components/accounting/AccountBalances';
 import { formatCurrency, todayCST } from '@/lib/utils';
 import {
   HiOutlineArrowTrendingUp,
@@ -100,7 +101,7 @@ export default function AccountingDashboardPage() {
             <StatCard
               title="Total Expenses"
               value={formatCurrency(d.totalExpenses)}
-              subtitle={d.apOutstanding > 0 ? `Includes ${formatCurrency(d.apOutstanding)} in unpaid bills` : undefined}
+              subtitle="Money that has actually moved"
               icon={<HiOutlineArrowTrendingDown className="w-5 h-5" />}
               trend="down"
             />
@@ -114,7 +115,7 @@ export default function AccountingDashboardPage() {
             <StatCard
               title="Net Balance"
               value={formatCurrency(d.netBalance)}
-              subtitle="Income minus expenses and refunds (incl. unpaid bills)"
+              subtitle={d.apOutstanding > 0 || d.arOutstanding > 0 ? `Income minus expenses/refunds, minus ${formatCurrency(d.apOutstanding)} owed, plus ${formatCurrency(d.arOutstanding)} owed to us` : 'Income minus expenses and refunds'}
               icon={<HiOutlineBanknotes className="w-5 h-5" />}
               trend={d.netBalance >= 0 ? 'up' : 'down'}
             />
@@ -183,6 +184,9 @@ export default function AccountingDashboardPage() {
               </div>
             </div>
           )}
+
+          {/* Account Balances */}
+          <AccountBalances />
 
           {/* Category Breakdown */}
           <div className="mb-6">

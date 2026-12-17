@@ -35,6 +35,16 @@ export async function GET(request: NextRequest) {
       case 'payables':
         data = await finReportsService.payablesSummary();
         break;
+      case 'treasurer':
+        data = await finReportsService.treasurerReport(startDate, endDate);
+        break;
+      case 'handover': {
+        const cashToDeposit = url.get('cashToDeposit');
+        data = await finReportsService.handoverReport(endDate, {
+          cashToDeposit: cashToDeposit ? parseFloat(cashToDeposit) : undefined,
+        });
+        break;
+      }
       default:
         return errorResponse('Invalid reportType', 400);
     }

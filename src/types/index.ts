@@ -137,6 +137,7 @@ export interface Transaction {
   syncedAt: string;
   notes: string;
   isRefund?: boolean;
+  isExpense?: boolean;
 }
 
 // --- Dynamic Form Field Configuration ---
