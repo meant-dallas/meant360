@@ -65,7 +65,7 @@ function namesLikelySamePerson(a: string, b: string): boolean {
   if (na === nb) return true;
   const wordsA = new Set(na.split(' '));
   const wordsB = new Set(nb.split(' '));
-  const shared = [...wordsA].filter((w) => wordsB.has(w) && w.length > 2);
+  const shared = Array.from(wordsA).filter((w) => wordsB.has(w) && w.length > 2);
   // Require at least one shared word AND that word covers a meaningful
   // fraction of the shorter name — "jotty joseph" vs "jotty joseph
   // anithottam" shares 2/2 words of the shorter one; "sreeja ravikumar" vs
@@ -219,7 +219,7 @@ async function main() {
 
     if (matchGroup) {
       exactMatches++;
-      const events = [...new Set(matchGroup.map((m) => m.event?.name ?? '(no event)'))];
+      const events = Array.from(new Set(matchGroup.map((m) => m.event?.name ?? '(no event)')));
       console.log(`MATCH (${matchMethod}): ${payment.payerName} | "${payment.description}" | $${netAmount.toFixed(2)} -> ${matchGroup.length} entries across [${events.join(', ')}]`);
       for (const m of matchGroup) {
         console.log(`    $${Number(m.grossAmount).toFixed(2).padStart(9)}  ${m.description?.padEnd(45) ?? ''} (${m.event?.name ?? 'no event'} / ${m.category?.name ?? 'no category'})`);
@@ -271,9 +271,9 @@ async function main() {
     await prisma.finRawTransaction.update({
       where: { id: r.payment.id },
       data: {
-        eventId: uniqueEventIds.size === 1 ? [...uniqueEventIds][0] : null,
-        categoryId: uniqueCategoryIds.size === 1 ? [...uniqueCategoryIds][0] : null,
-        memberId: uniquePayers.size === 1 ? memberIdFor([...uniquePayers][0]) ?? null : null,
+        eventId: uniqueEventIds.size === 1 ? Array.from(uniqueEventIds)[0] : null,
+        categoryId: uniqueCategoryIds.size === 1 ? Array.from(uniqueCategoryIds)[0] : null,
+        memberId: uniquePayers.size === 1 ? memberIdFor(Array.from(uniquePayers)[0]) ?? null : null,
       },
     });
     console.log(`  done: ${r.payment.payerName} | ${r.items.length} splits`);

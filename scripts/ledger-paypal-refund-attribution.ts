@@ -23,8 +23,9 @@ async function main() {
     select: { id: true, externalId: true, description: true },
   });
 
+  const refundExternalIds = refunds.map((r) => r.externalId).filter((id): id is string => id !== null);
   const ledgerMatches = await prisma.registrationLedgerEntry.findMany({
-    where: { transactionId: { in: refunds.map((r) => r.externalId) }, type: 'refund' },
+    where: { transactionId: { in: refundExternalIds }, type: 'refund' },
     select: { transactionId: true, eventId: true },
   });
   const ledgerEventByTxnId = new Map(ledgerMatches.map((m) => [m.transactionId, m.eventId]));
@@ -44,7 +45,7 @@ async function main() {
       continue;
     }
 
-    const matchedEvent = events.find((e) => r.description.startsWith(e.name));
+    const matchedEvent = events.find((e) => r.description?.startsWith(e.name));
     if (matchedEvent) {
       await prisma.finRawTransaction.update({ where: { id: r.id }, data: { eventId: matchedEvent.id, categoryId: EVENT_REFUND_CATEGORY } });
       viaDescription++;
@@ -52,7 +53,7 @@ async function main() {
       continue;
     }
 
-    if (MEMBERSHIP_DESCRIPTIONS.some((d) => r.description.startsWith(d))) {
+    if (MEMBERSHIP_DESCRIPTIONS.some((d) => r.description?.startsWith(d))) {
       await prisma.finRawTransaction.update({ where: { id: r.id }, data: { categoryId: MEMBERSHIP_REFUND_CATEGORY } });
       viaMembership++;
       continue;
