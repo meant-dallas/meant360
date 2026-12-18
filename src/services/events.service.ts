@@ -23,7 +23,7 @@ import {
 import { sendEmail } from './email.service';
 import { deleteEventPaymentConfig } from './settings.service';
 import { getPublicSponsors } from './sponsors.service';
-import { getCombinedExpenseTotal, getCombinedEventIncomeTotal } from './reports.service';
+import { getEventFinancialSummary } from './fin-summary.service';
 import { finTransactionService } from './fin-transaction.service';
 import { getBoDEmails } from '@/lib/bod-emails';
 import * as Sentry from '@sentry/nextjs';
@@ -817,18 +817,15 @@ export async function getStats(eventId: string) {
   const onHold = active.filter((p) => p.registrationStatus === 'on_hold');
   const cancelled = eventParticipants.filter((p) => p.registrationStatus === 'cancelled');
 
-  // Expenses (legacy Expense table, matched by eventId with an eventName
-  // fallback for older rows, + the newer Accounting module's FinRawTransaction)
-  const totalExpenses = await getCombinedExpenseTotal({ eventId, eventName: event.name });
-
-  // Income: the ledger (FinRawTransaction) now covers every income source
-  // tagged to this event — registration/check-in payments (any method),
-  // sponsorships, and manual entries — plus whatever legacy Income/Sponsor
-  // rows predate the ledger cutover. This is what used to be missing
-  // entirely: this stat previously only reflected registration fees.
-  // totalIncome is gross (refunds are their own figure, not netted in here)
-  // — see getCombinedEventIncomeTotal.
-  const { income: totalIncome, refunds: totalRefunds } = await getCombinedEventIncomeTotal(eventId, event.name);
+  // Ledger (FinRawTransaction) is the sole source of truth for money in and
+  // out — the legacy Income/Expense/Sponsor tables that used to be blended
+  // in here are reference-only CRM/representation data now, not financial
+  // records, and double-counted anything already captured in the ledger
+  // (see the Music Night '26 expenses bug: a never-migrated legacy Expense
+  // row and its ledger equivalent both got summed, doubling the total).
+  // totalIncome is gross (refunds are their own figure, not netted in here).
+  const ledgerSummary = await getEventFinancialSummary(eventId);
+  const { totalIncome, totalExpenses, totalRefunds } = ledgerSummary;
 
   const identityConfirmations = await getIdentityConfirmationStats(eventId);
 

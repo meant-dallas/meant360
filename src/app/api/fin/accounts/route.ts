@@ -5,6 +5,7 @@ import { requireAuth, jsonResponse, errorResponse, validateBody } from '@/lib/ap
 import { prisma } from '@/lib/db';
 import { Prisma } from '@/generated/prisma/client';
 import { finSimpleAccountCreateSchema, finSimpleAccountUpdateSchema } from '@/types/fin-schemas';
+import { getAccountBalanceAsOf } from '@/services/fin-accounts.service';
 
 export async function GET() {
   const auth = await requireAuth();
@@ -15,22 +16,29 @@ export async function GET() {
       orderBy: { sortOrder: 'asc' },
     });
 
-    // Calculate current balance for each account by adding splits
     const accountsWithBalances = await Promise.all(
       accounts.map(async (account) => {
-        // Get all splits that transfer money to this account
+        // Legacy figure: splits explicitly routed to this account by name
+        // (e.g. the life-membership CD allocation) — kept for anything
+        // still relying on it, separate from the new ledger-wide figure.
         const splits = await prisma.finTransactionSplit.findMany({
           where: { accountName: account.name },
         });
-
         const transfersIn = splits.reduce((sum, split) => sum + Number(split.amount), 0);
         const currentBalance = Number(account.openingBalance) + transfersIn;
+
+        const currentExpectedStanding = await getAccountBalanceAsOf(
+          account.name,
+          Number(account.openingBalance),
+          account.openingBalanceDate,
+        );
 
         return {
           ...account,
           openingBalance: String(account.openingBalance),
           transfersIn,
           currentBalance,
+          currentExpectedStanding,
         };
       })
     );
@@ -54,6 +62,7 @@ export async function POST(request: NextRequest) {
       data: {
         name: parsed.name,
         openingBalance: new Prisma.Decimal(parsed.openingBalance),
+        openingBalanceDate: parsed.openingBalanceDate ?? null,
         notes: parsed.notes ?? null,
         sortOrder: parsed.sortOrder,
       },
@@ -79,6 +88,7 @@ export async function PUT(request: NextRequest) {
     const updateData: Prisma.FinSimpleAccountUpdateInput = {};
     if (parsed.name !== undefined) updateData.name = parsed.name;
     if (parsed.openingBalance !== undefined) updateData.openingBalance = new Prisma.Decimal(parsed.openingBalance);
+    if (parsed.openingBalanceDate !== undefined) updateData.openingBalanceDate = parsed.openingBalanceDate;
     if (parsed.notes !== undefined) updateData.notes = parsed.notes;
     if (parsed.sortOrder !== undefined) updateData.sortOrder = parsed.sortOrder;
 
