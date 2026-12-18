@@ -36,7 +36,18 @@ export const finTransactionService = {
       endDate: filters.endDate,
       eventId: filters.eventId,
     });
-    if (filters.provider) baseWhere.provider = filters.provider;
+    if (filters.provider) {
+      baseWhere.provider = filters.provider;
+    } else {
+      // Manual (/finance/expenses) entries are reference-only — they track
+      // who fronted an expense and what it was for, but no org money moved
+      // when they were logged (excluded:true keeps them out of every P&L
+      // total already). They shouldn't clutter the default ledger view
+      // either; the real money movement is the reimbursement payment, once
+      // paid. Still reachable by explicitly filtering Source to "Manual
+      // (legacy)", and always visible in full on /finance/expenses.
+      baseWhere.NOT = { ...(baseWhere.NOT as object | undefined), provider: 'manual' };
+    }
 
     const categoryWhere: Prisma.FinRawTransactionWhereInput | null =
       filters.categoryId === 'uncategorized'
@@ -540,7 +551,7 @@ export const finTransactionService = {
         data: {
           provider: 'paypal',
           externalId: txn.externalId,
-          type: txn.isRefund ? 'refund' : 'income',
+          type: txn.isRefund ? 'refund' : txn.isExpense ? 'expense' : 'income',
           grossAmount: new Prisma.Decimal(txn.isRefund ? -txn.amount : txn.amount),
           fee: new Prisma.Decimal(txn.fee),
           netAmount: new Prisma.Decimal(txn.netAmount),

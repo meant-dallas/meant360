@@ -37,9 +37,18 @@ async function getAccessToken(): Promise<string> {
   return data.access_token;
 }
 
+// PayPal reports both "we issued a refund" and "we sent an outgoing payment"
+// as a negative transaction_amount — sign alone can't tell them apart. The
+// transaction_event_code can: these are the refund-family T-codes (reversals
+// of a prior payment), per PayPal's T-code reference. Anything else negative
+// is a real outgoing payment (expense), not a refund.
+// https://developer.paypal.com/docs/transaction-search/transaction-event-codes/
+const REFUND_EVENT_CODES = new Set(['T1107', 'T1108', 'T1109', 'T1110', 'T1111', 'T1115', 'T1120', 'T1202']);
+
 interface PayPalTransaction {
   transaction_info: {
     transaction_id: string;
+    transaction_event_code?: string;
     transaction_amount: { value: string; currency_code: string };
     fee_amount?: { value: string };
     transaction_initiation_date: string;
@@ -113,16 +122,24 @@ export async function fetchPayPalTransactions(
       // Skip zero-amount transactions (e.g. authorizations)
       if (amount === 0) continue;
 
-      const isRefund = amount < 0;
+      const eventCode = info.transaction_event_code;
+      // Negative + a known refund T-code => refund. Negative + anything else
+      // (or no code at all, matching the prior behavior as a safe fallback)
+      // => a real outgoing payment (expense), not a refund.
+      const isRefund = amount < 0 && (!eventCode || REFUND_EVENT_CODES.has(eventCode));
+      const isExpense = amount < 0 && !isRefund;
 
       // Build description: prefer item names from cart, then subject/note
       const itemNames = cart?.item_details
         ?.map((d) => d.item_name)
         .filter(Boolean)
         .join(', ');
+      const fallback = itemNames || info.transaction_subject || info.transaction_note;
       const description = isRefund
-        ? `Refund: ${itemNames || info.transaction_subject || info.transaction_note || 'PayPal Refund'}`
-        : (itemNames || info.transaction_subject || info.transaction_note || 'PayPal Payment');
+        ? `Refund: ${fallback || 'PayPal Refund'}`
+        : isExpense
+          ? (fallback || 'PayPal Payment Sent')
+          : (fallback || 'PayPal Payment');
 
       transactions.push({
         id: generateId(),
@@ -130,7 +147,7 @@ export async function fetchPayPalTransactions(
         source: 'PayPal',
         amount: Math.abs(amount),
         fee: isRefund ? 0 : fee,
-        netAmount: isRefund ? -Math.abs(amount) : amount - fee,
+        netAmount: isRefund ? -Math.abs(amount) : isExpense ? Math.abs(amount) + fee : amount - fee,
         description,
         payerName: payer?.payer_name
           ? `${payer.payer_name.given_name || ''} ${payer.payer_name.surname || ''}`.trim()
@@ -140,8 +157,9 @@ export async function fetchPayPalTransactions(
         tag: 'Untagged',
         eventName: '',
         syncedAt: new Date().toISOString(),
-        notes: `PayPal ${isRefund ? 'Refund' : 'Transaction'} ${info.transaction_id}`,
+        notes: `PayPal ${isRefund ? 'Refund' : isExpense ? 'Expense' : 'Transaction'} ${info.transaction_id}`,
         isRefund,
+        isExpense,
       });
     }
 

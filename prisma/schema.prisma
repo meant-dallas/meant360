@@ -955,13 +955,19 @@ model FinCategory {
 }
 
 model FinSimpleAccount {
-  id             String   @id @default(cuid())
-  name           String // e.g. "Checking Account", "Savings Account", "CD (Reserve)"
-  openingBalance Decimal  @default(0) @db.Decimal(12, 2)
-  notes          String?
-  sortOrder      Int      @default(0)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id                 String    @id @default(cuid())
+  name               String // e.g. "Checking Account", "Savings Account", "CD (Reserve)"
+  openingBalance     Decimal   @default(0) @db.Decimal(12, 2)
+  // The date the openingBalance was actually taken as of (a real bank
+  // statement date), distinct from createdAt. "Current Expected Standing"
+  // = openingBalance + every ledger transaction dated on/after this —
+  // without it, re-summing the whole ledger would double-count whatever's
+  // already baked into the opening balance.
+  openingBalanceDate DateTime?
+  notes              String?
+  sortOrder          Int       @default(0)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   @@map("fin_simple_accounts")
 }

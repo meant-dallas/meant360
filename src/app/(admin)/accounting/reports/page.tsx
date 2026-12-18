@@ -4,9 +4,17 @@ import { useState, useCallback, useEffect } from 'react';
 import { useSearchParams } from 'next/navigation';
 import * as Sentry from '@sentry/nextjs';
 import PageHeader from '@/components/ui/PageHeader';
+import TreasurerReportView from '@/components/accounting/TreasurerReportView';
+import HandoverReportView from '@/components/accounting/HandoverReportView';
 import { formatCurrency, todayCST } from '@/lib/utils';
 
-type ReportType = 'financial-summary' | null;
+type ReportType = 'financial-summary' | 'treasurer' | 'handover' | null;
+
+const REPORT_TABS: { id: Exclude<ReportType, null>; label: string }[] = [
+  { id: 'financial-summary', label: 'Financial Summary' },
+  { id: 'treasurer', label: "Treasurer's Report" },
+  { id: 'handover', label: 'Committee Hand Over Report' },
+];
 
 interface AnnualReport {
   startDate: string;
@@ -34,7 +42,7 @@ export default function ReportsPage() {
   const searchParams = useSearchParams();
   const urlEventId = searchParams.get('eventId') || '';
 
-  const [activeReport, setActiveReport] = useState<ReportType>(null);
+  const [activeReport, setActiveReport] = useState<ReportType>('financial-summary');
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [reportData, setReportData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
@@ -293,6 +301,23 @@ export default function ReportsPage() {
     <div>
       <PageHeader title="Financial Report" description="Comprehensive financial summary for any time period." />
 
+      {/* Report Type Tabs */}
+      <div className="flex gap-1 mb-4 border-b border-gray-200 dark:border-gray-700">
+        {REPORT_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveReport(tab.id)}
+            className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+              activeReport === tab.id
+                ? 'border-primary-600 text-primary-600 dark:text-primary-400'
+                : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       {/* Date and Event Controls */}
       <div className="card p-4 mb-6">
         <div className="flex flex-wrap gap-3 items-center mb-3">
@@ -303,47 +328,63 @@ export default function ReportsPage() {
           <button onClick={() => applyPreset('month')} className="btn btn-outline text-xs py-1">This Month</button>
           <button onClick={() => applyPreset('year')} className="btn btn-outline text-xs py-1">This Year</button>
         </div>
-        <div className="flex flex-wrap gap-3 items-center mb-3">
-          <label className="text-sm font-medium">Event (optional):</label>
-          <select value={eventFilter} onChange={(e) => setEventFilter(e.target.value)} className="input text-sm py-1.5 w-auto min-w-[200px]">
-            <option value="">All Events (includes AR/AP)</option>
-            {events.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-          </select>
-          <label className="text-sm font-medium">Beginning Balance ($):</label>
-          <input
-            type="number"
-            step="0.01"
-            value={beginningBalance}
-            onChange={(e) => setBeginningBalance(e.target.value)}
-            className="input text-sm py-1.5 w-28"
-            title="Optional — set this to carry forward a prior balance for a treasurer-style cash-flow report"
-          />
-          <button onClick={fetchReport} className="btn btn-primary text-sm py-1.5">
-            Generate Report
-          </button>
-        </div>
-        <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
-          {eventFilter ? 'Shows income/expenses for selected event only' : 'Shows all income/expenses plus money owed to us and bills outstanding'}
-        </p>
+        {activeReport === 'financial-summary' && (
+          <>
+            <div className="flex flex-wrap gap-3 items-center mb-3">
+              <label className="text-sm font-medium">Event (optional):</label>
+              <select value={eventFilter} onChange={(e) => setEventFilter(e.target.value)} className="input text-sm py-1.5 w-auto min-w-[200px]">
+                <option value="">All Events (includes AR/AP)</option>
+                {events.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+              </select>
+              <label className="text-sm font-medium">Beginning Balance ($):</label>
+              <input
+                type="number"
+                step="0.01"
+                value={beginningBalance}
+                onChange={(e) => setBeginningBalance(e.target.value)}
+                className="input text-sm py-1.5 w-28"
+                title="Optional — set this to carry forward a prior balance for a treasurer-style cash-flow report"
+              />
+              <button onClick={fetchReport} className="btn btn-primary text-sm py-1.5">
+                Generate Report
+              </button>
+            </div>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
+              {eventFilter ? 'Shows income/expenses for selected event only' : 'Shows all income/expenses plus money owed to us and bills outstanding'}
+            </p>
+          </>
+        )}
+        {activeReport === 'treasurer' && (
+          <p className="text-xs text-gray-500 dark:text-gray-400">Assets as of the period start/end, plus income and expense by category — matches the MEANT Inc. Treasurer&apos;s Report format.</p>
+        )}
+        {activeReport === 'handover' && (
+          <p className="text-xs text-gray-500 dark:text-gray-400">Uses only the end date below — shows opening balances this BOD term started with vs. current standing as of that date.</p>
+        )}
       </div>
 
-      {loading && <div className="card p-8 text-center text-gray-400">Loading report...</div>}
-
-      {!loading && activeReport && reportData && (
+      {activeReport === 'financial-summary' && (
         <>
-          <div className="flex justify-end gap-2 mb-2">
-            <button onClick={handleDownloadCsv} className="btn btn-outline text-sm flex items-center gap-1.5">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-              Download CSV
-            </button>
-            <button onClick={handleDownloadPDF} className="btn btn-outline text-sm flex items-center gap-1.5">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-              Download PDF
-            </button>
-          </div>
-          <AnnualSummaryReport data={reportData as AnnualReport} eventMode={!!eventFilter} beginningBalance={parseFloat(beginningBalance) || 0} />
+          {loading && <div className="card p-8 text-center text-gray-400">Loading report...</div>}
+          {!loading && reportData && (
+            <>
+              <div className="flex justify-end gap-2 mb-2">
+                <button onClick={handleDownloadCsv} className="btn btn-outline text-sm flex items-center gap-1.5">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+                  Download CSV
+                </button>
+                <button onClick={handleDownloadPDF} className="btn btn-outline text-sm flex items-center gap-1.5">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+                  Download PDF
+                </button>
+              </div>
+              <AnnualSummaryReport data={reportData as AnnualReport} eventMode={!!eventFilter} beginningBalance={parseFloat(beginningBalance) || 0} />
+            </>
+          )}
         </>
       )}
+
+      {activeReport === 'treasurer' && <TreasurerReportView startDate={startDate} endDate={endDate} />}
+      {activeReport === 'handover' && <HandoverReportView endDate={endDate} />}
     </div>
   );
 }

@@ -106,7 +106,14 @@ export function classifyLineItem(
   transactionType: string,
   amount: number,
 ): { bucket: CategoryBucket; magnitude: number } {
-  const bucket = categoryBucket(categoryType) ?? (transactionType === 'refund' ? 'refund' : transactionType === 'expense' ? 'expense' : 'income');
+  // type:'transfer' rows (money moving between our own accounts — PayPal <->
+  // bank, Square payouts into the bank, CD -> Savings at maturity) are real
+  // money movements for account-balance purposes but never income or
+  // expense — default to the 'transfer' bucket (itself excluded from every
+  // P&L total, see isExcludedBucket) so a forgotten category can't leak
+  // them into a total, while still labeling them meaningfully rather than
+  // as a vague "do not consider".
+  const bucket = categoryBucket(categoryType) ?? (transactionType === 'refund' ? 'refund' : transactionType === 'expense' ? 'expense' : transactionType === 'transfer' ? 'transfer' : 'income');
   return { bucket, magnitude: Math.abs(amount) };
 }
 

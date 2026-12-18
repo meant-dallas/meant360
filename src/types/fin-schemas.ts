@@ -158,6 +158,7 @@ export const finZelleUploadSchema = z.object({
 export const finSimpleAccountCreateSchema = z.object({
   name: z.string().min(1, 'Account name is required'),
   openingBalance: coerceDecimal.default(0),
+  openingBalanceDate: z.coerce.date().optional(),
   notes: z.string().optional(),
   sortOrder: z.coerce.number().default(0),
 });
@@ -165,6 +166,7 @@ export const finSimpleAccountCreateSchema = z.object({
 export const finSimpleAccountUpdateSchema = z.object({
   name: z.string().min(1).optional(),
   openingBalance: coerceDecimal.optional(),
+  openingBalanceDate: z.coerce.date().optional(),
   notes: z.string().optional(),
   sortOrder: z.coerce.number().optional(),
 });

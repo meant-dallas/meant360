@@ -31,7 +31,7 @@ interface Transaction {
 }
 
 interface Category { id: string; name: string; type: string }
-interface EventOption { id: string; name: string }
+interface EventOption { id: string; name: string; date: string }
 interface AccountOption { id: string; name: string }
 
 // CATEGORY_BUCKET_LABELS / CATEGORY_BUCKET_ORDER now live in
@@ -302,7 +302,13 @@ export default function TransactionsPage() {
         const sorted = [...catJson.data].sort((a: Category, b: Category) => a.name.localeCompare(b.name));
         setCategories(sorted);
       }
-      if (eventJson.success) setEvents(eventJson.data.map((e: { id: string; name: string }) => ({ id: e.id, name: e.name })));
+      if (eventJson.success) {
+        // /api/events sorts alphabetically for every "pick an event" dropdown
+        // app-wide — re-sorted here by date (newest first, oldest at the
+        // bottom) just for this page's filter, without touching that shared order.
+        const sorted = [...eventJson.data].sort((a: { date: string }, b: { date: string }) => b.date.localeCompare(a.date));
+        setEvents(sorted.map((e: { id: string; name: string; date: string }) => ({ id: e.id, name: e.name, date: e.date })));
+      }
       if (acctJson.success) setAccounts(acctJson.data.map((a: { id: string; name: string }) => ({ id: a.id, name: a.name })));
     } catch {}
   }, []);
@@ -642,7 +648,6 @@ export default function TransactionsPage() {
             <option value="zelle">Zelle</option>
             <option value="check">Check</option>
             <option value="cash">Cash</option>
-            <option value="manual">Manual (legacy)</option>
           </select>
           <select value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }} className="input text-sm py-1.5 w-auto min-w-[110px]">
             <option value="">All Types</option>
@@ -664,7 +669,7 @@ export default function TransactionsPage() {
             <option value="income">Income</option>
             <option value="expense">Expense</option>
             <option value="refund">Refund</option>
-            <option value="reimbursement">Reimbursement</option>
+            <option value="transfer">Internal Transfer</option>
             {categories.some((c) => c.type === 'do_not_consider') && (
               <option value="do_not_consider">Do Not Consider (legacy)</option>
             )}

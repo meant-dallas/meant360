@@ -9,10 +9,12 @@ interface Account {
   id: string;
   name: string;
   openingBalance: string;
+  openingBalanceDate: string | null;
   notes: string | null;
   sortOrder: number;
   transfersIn: number;
   currentBalance: number;
+  currentExpectedStanding: number | null;
 }
 
 export default function AccountsPage() {
@@ -20,7 +22,7 @@ export default function AccountsPage() {
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: '', openingBalance: '', notes: '' });
+  const [form, setForm] = useState({ name: '', openingBalance: '', openingBalanceDate: '', notes: '' });
 
   const fetchAccounts = useCallback(async () => {
     setLoading(true);
@@ -45,6 +47,7 @@ export default function AccountsPage() {
             id: editId,
             name: form.name,
             openingBalance: parseFloat(form.openingBalance) || 0,
+            openingBalanceDate: form.openingBalanceDate || undefined,
             notes: form.notes || undefined,
           }),
         });
@@ -55,6 +58,7 @@ export default function AccountsPage() {
           body: JSON.stringify({
             name: form.name,
             openingBalance: parseFloat(form.openingBalance) || 0,
+            openingBalanceDate: form.openingBalanceDate || undefined,
             notes: form.notes || undefined,
             sortOrder: accounts.length,
           }),
@@ -62,13 +66,18 @@ export default function AccountsPage() {
       }
       setShowAdd(false);
       setEditId(null);
-      setForm({ name: '', openingBalance: '', notes: '' });
+      setForm({ name: '', openingBalance: '', openingBalanceDate: '', notes: '' });
       fetchAccounts();
     } catch {}
   };
 
   const handleEdit = (acc: Account) => {
-    setForm({ name: acc.name, openingBalance: String(acc.openingBalance), notes: acc.notes || '' });
+    setForm({
+      name: acc.name,
+      openingBalance: String(acc.openingBalance),
+      openingBalanceDate: acc.openingBalanceDate ? acc.openingBalanceDate.slice(0, 10) : '',
+      notes: acc.notes || '',
+    });
     setEditId(acc.id);
     setShowAdd(true);
   };
@@ -95,7 +104,7 @@ export default function AccountsPage() {
         title="Accounts"
         description="Manage your bank accounts and opening balances."
         action={
-          <button onClick={() => { setForm({ name: '', openingBalance: '', notes: '' }); setEditId(null); setShowAdd(true); }} className="btn btn-primary text-sm">
+          <button onClick={() => { setForm({ name: '', openingBalance: '', openingBalanceDate: '', notes: '' }); setEditId(null); setShowAdd(true); }} className="btn btn-primary text-sm">
             + Add Account
           </button>
         }
@@ -143,18 +152,29 @@ export default function AccountsPage() {
                       <button onClick={() => handleDelete(acc.id)} className="text-xs px-2 py-1 rounded bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 hover:bg-red-200">Delete</button>
                     </div>
                   </div>
-                  <div className="grid grid-cols-3 gap-4 text-sm">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
                     <div>
                       <div className="text-gray-500">Opening Balance</div>
                       <div className="font-semibold text-gray-900 dark:text-gray-100">{formatCurrency(Number(acc.openingBalance))}</div>
+                      {acc.openingBalanceDate && (
+                        <div className="text-xs text-gray-400">as of {new Date(acc.openingBalanceDate).toLocaleDateString()}</div>
+                      )}
                     </div>
                     <div>
-                      <div className="text-gray-500">Transfers In</div>
+                      <div className="text-gray-500">Transfers In (splits)</div>
                       <div className="font-semibold text-blue-600 dark:text-blue-400">+{formatCurrency(acc.transfersIn)}</div>
                     </div>
                     <div>
-                      <div className="text-gray-500">Current Balance</div>
+                      <div className="text-gray-500">Current Balance (splits)</div>
                       <div className="font-bold text-lg text-green-600 dark:text-green-400">{formatCurrency(acc.currentBalance)}</div>
+                    </div>
+                    <div>
+                      <div className="text-gray-500">Current Expected Standing</div>
+                      {acc.currentExpectedStanding != null ? (
+                        <div className="font-bold text-lg text-primary-600 dark:text-primary-400">{formatCurrency(acc.currentExpectedStanding)}</div>
+                      ) : (
+                        <div className="text-xs text-gray-400 italic">Set an opening balance date</div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -170,6 +190,9 @@ export default function AccountsPage() {
         <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input w-full mb-3" placeholder="e.g., Checking Account, Savings, CD (Reserve)" />
         <label className="block text-sm font-medium mb-1">Opening Balance</label>
         <input type="number" step="0.01" value={form.openingBalance} onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} className="input w-full mb-3" placeholder="0.00" />
+        <label className="block text-sm font-medium mb-1">Opening Balance Date</label>
+        <input type="date" value={form.openingBalanceDate} onChange={(e) => setForm({ ...form, openingBalanceDate: e.target.value })} className="input w-full mb-1" />
+        <p className="text-xs text-gray-500 mb-3">The real statement date this balance was taken as of — &quot;Current Expected Standing&quot; adds every ledger transaction from this date forward.</p>
         <label className="block text-sm font-medium mb-1">Notes (optional)</label>
         <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="input w-full mb-4" rows={2} placeholder="Bank name, account number last 4, etc." />
         <div className="flex gap-2 justify-end">
