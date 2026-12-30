@@ -174,4 +174,15 @@ export const memberRepository = {
   async delete(id: string): Promise<void> {
     await prisma.member.delete({ where: { id } });
   },
+
+  async bulkUpdateStatus(ids: string[], status: string, updatedAt: string): Promise<number> {
+    // Individual updates, not updateMany — updateMany also runs as an
+    // internal transaction under this Prisma version, unsupported by the
+    // Neon HTTP adapter (same limitation documented at the createMany call
+    // site in event-items.service.ts).
+    for (const id of ids) {
+      await prisma.member.update({ where: { id }, data: { status, updatedAt } });
+    }
+    return ids.length;
+  },
 };
